@@ -1,17 +1,42 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { CSSProperties } from 'react'
 import { AlertTriangle, Calculator, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, LogOut, Mail, Monitor, Moon, Pencil, Plus, Printer, Smartphone, Sun, Trash2, UserRound, X } from 'lucide-react'
 import logo from '../logo.png'
+import { demoEvents } from '../data/demo/events'
+import { demoMemos } from '../data/demo/memos'
+import { demoDailyUsage, demoUsageTotals } from '../data/demo/usage'
+import { useLocaleTranslations } from '../useLocaleTranslations'
+import type { Locale } from '../useLocaleTranslations'
 import GPTPage from './GPTPage'
+import ApplicationsPage from './ApplicationsPage'
+import GoalPaceDashboard from './GoalPaceDashboard'
 import './CalendarPage.css'
 
 type EventItem = { id: string; title: string; start: string; end: string; category: string; notes: string; location: string; industry?: string; company?: string; posting?: string; role?: string; stage?: string; outcome?: 'pending' | 'passed' | 'rejected' | 'accepted' }
+type GoalTargets = { applications: number; certificateTarget: number; certificateDone: number; developmentTarget: number; developmentDone: number }
 type EventCategory = { name: string; color: string }
 type MemoItem = { id: string; title: string; content: string; scheduledAt: string; updatedAt: string }
 type ViewMode = 'year' | 'month' | 'week' | 'day' | 'list'
 type PrintLayout = 'day' | 'week' | 'month' | 'list'
-type Locale = 'ko' | 'en'
+type ShortcutAction = 'day' | 'week' | 'month' | 'year' | 'list' | 'mypage' | 'applications' | 'today' | 'new' | 'save' | 'close' | 'calendar' | 'previous' | 'next'
+const defaultShortcutBindings: Record<ShortcutAction, string> = { day:'1', week:'2', month:'3', year:'4', list:'5', mypage:'o', applications:'a', today:'s', new:'q', save:'ctrl+s', close:'ctrl+z', calendar:'shift+i', previous:'p', next:'n' }
+const shortcutActionGroups: { title: string; actions: { id: ShortcutAction; label: string }[] }[] = [
+  { title:'Calendar views', actions:[{id:'day',label:'Day view'},{id:'week',label:'Week view'},{id:'month',label:'Month view'},{id:'year',label:'Year view'},{id:'list',label:'Schedule list'},{id:'applications',label:'Applications'},{id:'mypage',label:'My page'},{id:'today',label:'Today'}] },
+  { title:'Create and save', actions:[{id:'new',label:'New event'},{id:'save',label:'Save event'},{id:'close',label:'Close without saving'}] },
+  { title:'Navigate', actions:[{id:'calendar',label:'Open calendar'},{id:'previous',label:'Previous period'},{id:'next',label:'Next period'}] },
+]
+const formatShortcut = (binding: string) => binding.split('+').map(key => key === 'ctrl' ? 'Ctrl' : key === 'shift' ? 'Shift' : key.toUpperCase()).join(' + ')
+const localeOptions: { value: Locale; label: string }[] = [
+  { value: 'ko', label: '한국어' }, { value: 'vi', label: 'Tiếng Việt' },
+  { value: 'zh', label: '中文' }, { value: 'ne', label: 'नेपाली' },
+  { value: 'km', label: 'ភាសាខ្មែរ' }, { value: 'id', label: 'Bahasa Indonesia' },
+  { value: 'fil', label: 'Filipino' }, { value: 'my', label: 'မြန်မာဘာသာ' },
+  { value: 'th', label: 'ภาษาไทย' }, { value: 'si', label: 'සිංහල' },
+]
+const localeTags: Record<Locale, string> = { ko: 'ko-KR', en: 'en-US', vi: 'vi-VN', zh: 'zh-CN', ne: 'ne-NP', km: 'km-KH', id: 'id-ID', fil: 'fil-PH', my: 'my-MM', th: 'th-TH', si: 'si-LK' }
+const languageSelectLabels: Record<Locale, string> = { ko: '언어 선택', en: 'Select language', vi: 'Chọn ngôn ngữ', zh: '选择语言', ne: 'भाषा चयन गर्नुहोस्', km: 'ជ្រើសរើសភាសា', id: 'Pilih bahasa', fil: 'Pumili ng wika', my: 'ဘာသာစကားကို ရွေးချယ်ပါ', th: 'เลือกภาษา', si: 'භාෂාව තෝරන්න' }
+const weekdayNamesFor = (locale: Locale, style: 'short' | 'narrow' = 'short') => Array.from({ length: 7 }, (_, day) => new Intl.DateTimeFormat(localeTags[locale], { weekday: style, timeZone: 'UTC' }).format(new Date(Date.UTC(2023, 0, 1 + day))))
 const STORAGE_KEY = 'career-control-events-v1'
 const preferenceKey = 'career-control-preferences-v1'
 const timezoneRegions = [
@@ -19,6 +44,12 @@ const timezoneRegions = [
   { id: 'US', nameKo: '\uBBF8\uAD6D', nameEn: 'United States', zones: [{ id: 'America/Los_Angeles', nameKo: '\uB85C\uC2A4\uC564\uC824\uB808\uC2A4', nameEn: 'Los Angeles' }, { id: 'America/Chicago', nameKo: '\uC2DC\uCE74\uACE0', nameEn: 'Chicago' }, { id: 'America/New_York', nameKo: '\uB274\uC695', nameEn: 'New York' }] },
   { id: 'JP', nameKo: '\uC77C\uBCF8', nameEn: 'Japan', zones: [{ id: 'Asia/Tokyo', nameKo: '\uB3C4\uCFC4', nameEn: 'Tokyo' }] },
   { id: 'GB', nameKo: '\uC601\uAD6D', nameEn: 'United Kingdom', zones: [{ id: 'Europe/London', nameKo: '\uB7F0\uB358', nameEn: 'London' }] },
+  { id: 'VN', nameKo: '\uBCA0\uD2B8\uB0A8', nameEn: 'Vietnam', zones: [{ id: 'Asia/Ho_Chi_Minh', nameKo: '\uD558\uB178\uC774\u00B7\uD638\uCE58\uBBFC', nameEn: 'Hanoi / Ho Chi Minh City' }] },
+  { id: 'CN', nameKo: '\uC911\uAD6D', nameEn: 'China', zones: [{ id: 'Asia/Shanghai', nameKo: '\uC0C1\uD558\uC774', nameEn: 'Shanghai / Beijing' }] },
+  { id: 'NP', nameKo: '\uB124\uD314', nameEn: 'Nepal', zones: [{ id: 'Asia/Kathmandu', nameKo: '\uCE74\uD2B8\uB9CC\uB450', nameEn: 'Kathmandu' }] },
+  { id: 'KH', nameKo: '\uCE84\uBCF4\uB514\uC544', nameEn: 'Cambodia', zones: [{ id: 'Asia/Phnom_Penh', nameKo: '\uD504\uB188\uD39C', nameEn: 'Phnom Penh' }] },
+  { id: 'ID', nameKo: '\uC778\uB3C4\uB124\uC2DC\uC544', nameEn: 'Indonesia', zones: [{ id: 'Asia/Jakarta', nameKo: '\uC790\uCE74\uB974\uD0C0', nameEn: 'Jakarta' }, { id: 'Asia/Makassar', nameKo: '\uB9C8\uCE74\uC0AC\uB974', nameEn: 'Makassar' }, { id: 'Asia/Jayapura', nameKo: '\uC790\uC57C\uD478\uB77C', nameEn: 'Jayapura' }] },
+  { id: 'PH', nameKo: '\uD544\uB9AC\uD540', nameEn: 'Philippines', zones: [{ id: 'Asia/Manila', nameKo: '\uB9C8\uB2D0\uB77C', nameEn: 'Manila' }] },
 ] as const
 const defaultCategories: EventCategory[] = [
   { name: '지원', color: '#2F6DCC' },
@@ -30,6 +61,7 @@ const defaultCategories: EventCategory[] = [
 ]
 const categoryStorageKey = 'career-control-categories-v1'
 const memosStorageKey = 'career-control-memos-v1'
+const demoDataVersionKey = 'career-control-demo-data-version-v3'
 const memoDocumentStorageKey = 'career-control-memo-doc-url-v1'
 const localAccountsKey = 'career-control-local-accounts-v1'
 const localSessionKey = 'career-control-local-session-v1'
@@ -54,12 +86,6 @@ const holidayMap: Record<string, string> = {
   '2027-08-15': '광복절', '2027-09-14': '추석 연휴', '2027-09-15': '추석', '2027-09-16': '추석 연휴',
   '2027-10-03': '개천절', '2027-10-09': '한글날', '2027-12-25': '성탄절',
 }
-const seedEvents: EventItem[] = [
-  { id: 'seed-1', title: '포트폴리오 정리', start: '2026-12-19T10:00', end: '2026-12-19T11:30', category: '지원', notes: '프로젝트 설명을 보강하고 업데이트해요.', location: '집' },
-  { id: 'seed-2', title: '이력서 문장 다듬기', start: '2026-12-21T14:00', end: '2026-12-21T15:00', category: '지원', notes: 'Career Control 프로젝트를 추가해요.', location: '' },
-  { id: 'seed-3', title: '클라우드 엔지니어 면접 준비', start: '2026-12-23T19:00', end: '2026-12-23T20:30', category: '교육', notes: '기술 질문과 경험 답변을 복습해요.', location: '온라인' },
-  { id: 'seed-4', title: '주간 계획 세우기', start: '2026-12-28T09:30', end: '2026-12-28T10:00', category: '개인', notes: '', location: '' },
-]
 const today = new Date()
 const localDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const dateFrom = (value: string) => new Date(`${value}T12:00:00`)
@@ -78,7 +104,7 @@ function isLocalPopupOrigin(origin: string) {
 }
 
 function YearOverview({ year, events, locale, weekStartsOn, onSelectMonth }: { year: number; events: EventItem[]; locale: Locale; weekStartsOn: 0 | 1; onSelectMonth: (month: number) => void }) {
-  const weekdayNames = locale === 'en' ? ['S', 'M', 'T', 'W', 'T', 'F', 'S'] : ['일', '월', '화', '수', '목', '금', '토']
+  const weekdayNames = weekdayNamesFor(locale, 'narrow')
   const weekdays = [...weekdayNames.slice(weekStartsOn), ...weekdayNames.slice(0, weekStartsOn)]
   return <div className="year-overview">
     {Array.from({ length: 12 }, (_, month) => {
@@ -92,7 +118,7 @@ function YearOverview({ year, events, locale, weekStartsOn, onSelectMonth }: { y
       }).map(event => Number(event.start.slice(8, 10))))
       return <section className="year-month" key={month}>
         <button className="year-month-title" onClick={() => onSelectMonth(month)} aria-label={`${year}.${pad(month + 1)}`}>
-          <strong>{String(month + 1).padStart(2, '0')}</strong><span>{locale === 'en' ? new Intl.DateTimeFormat('en-US', { month: 'short' }).format(firstDay) : `${month + 1}월`}</span>
+          <strong>{String(month + 1).padStart(2, '0')}</strong><span>{new Intl.DateTimeFormat(localeTags[locale], { month: 'short' }).format(firstDay)}</span>
         </button>
         <div className="year-weekdays">{weekdays.map((day, index) => <span key={`${day}-${index}`} className={index === 0 ? 'sunday' : index === 6 ? 'saturday' : ''}>{day}</span>)}</div>
         <div className="year-days">{Array.from({ length: cellCount }, (_, index) => {
@@ -110,9 +136,10 @@ function YearOverview({ year, events, locale, weekStartsOn, onSelectMonth }: { y
 }
 
 export default function CalendarPage() {
-  const [locale] = useState<Locale>(() => {
-    try { return JSON.parse(localStorage.getItem(preferenceKey) || '{}').locale ?? 'ko' } catch { return 'ko' }
+  const [locale, setLocale] = useState<Locale>(() => {
+    try { const saved = JSON.parse(localStorage.getItem(preferenceKey) || '{}').locale; return localeOptions.some(option => option.value === saved) ? saved : 'ko' } catch { return 'ko' }
   })
+  const translations = useLocaleTranslations(locale)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try { return JSON.parse(localStorage.getItem(preferenceKey) || '{}').theme ?? 'light' } catch { return 'light' }
   })
@@ -134,23 +161,30 @@ export default function CalendarPage() {
   const [events, setEvents] = useState<EventItem[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY)
-      const rows = saved ? JSON.parse(saved) as EventItem[] : seedEvents
+      const rows = saved ? JSON.parse(saved) as EventItem[] : demoEvents
+      const legacyIds = new Set(['seed-1', 'seed-2', 'seed-3', 'seed-4'])
+      const oldDemoRows = rows.filter(row => legacyIds.has(row.id) || row.id.startsWith('demo-event-'))
+      const currentRows = rows.filter(row => !legacyIds.has(row.id) && !row.id.startsWith('demo-event-'))
+      const rowsToUse = oldDemoRows.length && currentRows.length === 0 ? demoEvents : currentRows
+      if (rowsToUse.length === 0 && !localStorage.getItem(demoDataVersionKey)) return demoEvents
       const categoryAliases: Record<string, string> = { '입사지원': '지원', '업무': '지원', '학습': '교육', '면접': '지원', '건강': '기타', '개인': '기타', '커리어': '기타' }
-      return rows.map(row => ({ ...row, category: categoryAliases[row.category] ?? (defaultCategories.some(item => item.name === row.category) ? row.category : '기타') }))
-    } catch { return seedEvents }
+      return rowsToUse.map(row => ({ ...row, category: categoryAliases[row.category] ?? (defaultCategories.some(item => item.name === row.category) ? row.category : '기타') }))
+    } catch { return demoEvents }
   })
   const [activeDate, setActiveDate] = useState(() => new Date(today.getFullYear(), today.getMonth(), today.getDate()))
   const [view, setView] = useState<ViewMode>('month')
   const [timezone, setTimezone] = useState(() => localStorage.getItem('career-control-timezone') ?? 'Asia/Seoul')
   const [weekStartsOn, setWeekStartsOn] = useState<'sunday' | 'monday'>(() => { try { return JSON.parse(localStorage.getItem(preferenceKey) || '{}').weekStartsOn ?? 'sunday' } catch { return 'sunday' } })
   const [weekStartsToday, setWeekStartsToday] = useState(() => { try { return JSON.parse(localStorage.getItem(preferenceKey) || '{}').weekStartsToday ?? false } catch { return false } })
+  const [weekStartHelpOpen, setWeekStartHelpOpen] = useState(false)
   const [timeFormat, setTimeFormat] = useState<'ampm' | '24h'>(() => { try { return JSON.parse(localStorage.getItem(preferenceKey) || '{}').timeFormat ?? 'ampm' } catch { return 'ampm' } })
   const [displayStartTime, setDisplayStartTime] = useState(() => { try { return JSON.parse(localStorage.getItem(preferenceKey) || '{}').displayStartTime ?? '00:00' } catch { return '00:00' } })
   const [displayEndTime, setDisplayEndTime] = useState(() => { try { return JSON.parse(localStorage.getItem(preferenceKey) || '{}').displayEndTime ?? '00:00' } catch { return '00:00' } })
   const [desktopAlertsEnabled, setDesktopAlertsEnabled] = useState(() => localStorage.getItem('career-control-desktop-alerts') !== 'false')
   const [emailAlertsEnabled, setEmailAlertsEnabled] = useState(() => localStorage.getItem('career-control-email-alerts') !== 'false')
   const [shortcutsEnabled, setShortcutsEnabled] = useState(() => { try { return JSON.parse(localStorage.getItem(preferenceKey) || '{}').shortcutsEnabled ?? false } catch { return false } })
-  const [editing, setEditing] = useState<EventItem | null>(null)
+  const [shortcutBindings, setShortcutBindings] = useState<Record<ShortcutAction,string>>(() => { try { return { ...defaultShortcutBindings, ...(JSON.parse(localStorage.getItem(preferenceKey) || '{}').shortcutBindings || {}) } } catch { return defaultShortcutBindings } })
+  const [capturingShortcut, setCapturingShortcut] = useState<ShortcutAction | null>(null)  const [editing, setEditing] = useState<EventItem | null>(null)
   const [formOpen, setFormOpen] = useState(false)
   const [utilityModal, setUtilityModal] = useState<'date' | 'print' | null>(null)
   const [calcBaseDate, setCalcBaseDate] = useState(localDate(today))
@@ -175,11 +209,24 @@ export default function CalendarPage() {
   const [notes, setNotes] = useState('')
   const [location, setLocation] = useState('')
   const [notice, setNotice] = useState('')
-  const [page, setPage] = useState<'home' | 'calendar' | 'activity' | 'gpt' | 'notes' | 'mypage'>('home')
-  const [activityMode, setActivityMode] = useState<'usage' | 'company' | 'schedule'>('usage')
+  const [page, setPage] = useState<'home' | 'calendar' | 'applications' | 'activity' | 'gpt' | 'notes' | 'mypage'>('home')
+  const [activityMode, setActivityMode] = useState<'usage' | 'company' | 'schedule' | 'goals'>('usage')
+  const [goalTargets, setGoalTargets] = useState<GoalTargets>(() => {
+    const defaults = { applications:300, certificateTarget:12, certificateDone:8, developmentTarget:10, developmentDone:7 }
+    try {
+      const saved = JSON.parse(localStorage.getItem('career-control-goals-v1') || '{}')
+      if (!localStorage.getItem('career-control-goals-v2')) {
+        if (!saved.certificateDone) saved.certificateDone = defaults.certificateDone
+        if (!saved.developmentDone) saved.developmentDone = defaults.developmentDone
+        localStorage.setItem('career-control-goals-v2', '1')
+      }
+      return { ...defaults, ...saved }
+    } catch { return defaults }
+  })
   const [activityMenuOpen, setActivityMenuOpen] = useState(false)
   const [activityIndustry, setActivityIndustry] = useState('')
   const [activityCompany, setActivityCompany] = useState('')
+  const [selectedFunnelCount, setSelectedFunnelCount] = useState(300)
   const [activityPosting, setActivityPosting] = useState('')
   const [activityRole, setActivityRole] = useState('')
   const [activityGranularity, setActivityGranularity] = useState<'year' | 'month' | 'day'>('month')
@@ -217,7 +264,18 @@ export default function CalendarPage() {
   const [sheetDraft, setSheetDraft] = useState(() => localStorage.getItem('career-control-sheet-url') ?? '')
   const sheetIsRegistered = Boolean(sheetUrl)
   const [memos, setMemos] = useState<MemoItem[]>(() => {
-    try { return JSON.parse(localStorage.getItem(memosStorageKey) ?? '[]') as MemoItem[] } catch { return [] }
+    try {
+      const saved = localStorage.getItem(memosStorageKey)
+      if (!saved) return demoMemos
+      const rows = JSON.parse(saved) as MemoItem[]
+      if (localStorage.getItem(demoDataVersionKey)) return rows
+      const oldDemoMemos = rows.filter(item => item.id.startsWith('demo-memo-'))
+      const currentMemos = rows.filter(item => !item.id.startsWith('demo-memo-'))
+      if (oldDemoMemos.length && currentMemos.length === 0) return demoMemos
+      if (oldDemoMemos.length) return currentMemos
+      if (rows.length === 0 && !localStorage.getItem(demoDataVersionKey)) return demoMemos
+      return rows
+    } catch { return demoMemos }
   })
   const [memoDocumentUrl, setMemoDocumentUrl] = useState(() => localStorage.getItem(memoDocumentStorageKey) ?? '')
   const [memoDocumentDraft, setMemoDocumentDraft] = useState(() => localStorage.getItem(memoDocumentStorageKey) ?? '')
@@ -226,9 +284,11 @@ export default function CalendarPage() {
   const [memoScheduledAt, setMemoScheduledAt] = useState(() => dateTimeLocal(today))
   const [memoMonth, setMemoMonth] = useState(() => monthStart(today))
   const [editingMemoId, setEditingMemoId] = useState<string | null>(null)
+  const [selectedMemoId, setSelectedMemoId] = useState<string | null>(null)
 
-  const en = locale === 'en'
-  const tx = (ko: string, english: string) => en ? english : ko
+  const tx = useCallback((ko: string, english: string) => locale === 'ko' ? ko : locale === 'en' ? english : translations[ko] ?? english, [locale, translations])
+  const localizeSeedText = useCallback((event: EventItem, value: string) => event.id.startsWith('seed-') && locale !== 'ko' ? translations[value] ?? value : value, [locale, translations])
+  const localizeSeedTitle = (event: EventItem) => localizeSeedText(event, event.title)
   function captureHomeVideoStartFrame() {
     const video = homeVideoRef.current
     if (!video || homeVideoStartFrame || video.videoWidth === 0) return
@@ -263,13 +323,15 @@ export default function CalendarPage() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(events))
   }, [events])
   useEffect(() => { localStorage.setItem(memosStorageKey, JSON.stringify(memos)) }, [memos])
+  useEffect(() => { localStorage.setItem('career-control-goals-v1', JSON.stringify(goalTargets)) }, [goalTargets])
+  useEffect(() => { localStorage.setItem(demoDataVersionKey, '1') }, [])
   useEffect(() => { localStorage.setItem(categoryStorageKey, JSON.stringify(categories)) }, [categories])
   useEffect(() => {
-    localStorage.setItem(preferenceKey, JSON.stringify({ theme, locale, device, weekStartsOn, weekStartsToday, timeFormat, displayStartTime, displayEndTime, shortcutsEnabled }))
+    localStorage.setItem(preferenceKey, JSON.stringify({ theme, locale, device, weekStartsOn, weekStartsToday, timeFormat, displayStartTime, displayEndTime, shortcutsEnabled, shortcutBindings }))
     document.documentElement.dataset.theme = theme
     document.documentElement.dataset.device = device
-    document.documentElement.lang = locale
-  }, [theme, locale, device, weekStartsOn, weekStartsToday, timeFormat, displayStartTime, displayEndTime, shortcutsEnabled])
+    document.documentElement.lang = localeTags[locale]
+  }, [theme, locale, device, weekStartsOn, weekStartsToday, timeFormat, displayStartTime, displayEndTime, shortcutsEnabled, shortcutBindings])
   useEffect(() => { localStorage.setItem('career-control-timezone', timezone) }, [timezone])
   useEffect(() => { localStorage.setItem('career-control-desktop-alerts', String(desktopAlertsEnabled)) }, [desktopAlertsEnabled])
   useEffect(() => { localStorage.setItem('career-control-email-alerts', String(emailAlertsEnabled)) }, [emailAlertsEnabled])
@@ -322,11 +384,11 @@ export default function CalendarPage() {
     void refreshAuth()
     window.addEventListener('message', onAuthMessage)
     return () => { active = false; window.removeEventListener('message', onAuthMessage) }
-  }, [])
+  }, [tx])
 
   const weekStartIndex: 0 | 1 = weekStartsOn === 'monday' ? 1 : 0
   const weekViewStart = view === 'week' && weekStartsToday ? activeDate.getDay() : weekStartIndex
-  const calendarWeekdayNames = en ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] : ['일', '월', '화', '수', '목', '금', '토']
+  const calendarWeekdayNames = weekdayNamesFor(locale)
   const calendarWeekdayLabels = Array.from({ length: 7 }, (_, index) => calendarWeekdayNames[(weekViewStart + index) % 7])
   const selectedTimezoneRegion = timezoneRegions.find(region => region.zones.some(zone => zone.id === timezone)) ?? timezoneRegions[0]
   const timeChoices = Array.from({ length: 48 }, (_, index) => `${pad(Math.floor(index / 2))}:${index % 2 ? '30' : '00'}`)
@@ -362,7 +424,7 @@ export default function CalendarPage() {
     : events.filter(event => event.start.slice(0, 10) >= activityFrom && event.start.slice(0, 10) <= activityTo)
   const selectedCategoryInfo = categories.find(category => category.name === selectedActivityCategory)
   const selectedCategoryEvents = selectedCategoryInfo ? activityEvents.filter(event => event.category === selectedCategoryInfo.name).sort((a,b) => a.start.localeCompare(b.start)) : []
-  const supportEvents = activityEvents.filter(event => event.stage ? event.stage === '지원' : event.category === '지원')
+  const supportEvents = activityEvents.filter(event => event.id.startsWith('demo-application-') || (!event.id.startsWith('demo-') && event.category === '지원' && Boolean(event.company && event.posting)))
   const weeklySupportTotals = Array.from({ length: 8 }, (_, index) => {
     const latest = activityEvents.reduce((max, event) => event.start.slice(0, 10) > max ? event.start.slice(0, 10) : max, '0000-00-00')
     const anchor = latest === '0000-00-00' ? dateFrom(todayKey) : dateFrom(latest)
@@ -383,20 +445,23 @@ export default function CalendarPage() {
     }
     return buckets.map(bucket => ({ ...bucket, count: supportEvents.filter(event => { const date = dateFrom(event.start.slice(0, 10)); return date >= bucket.start && date < bucket.end }).length }))
   })()
-  const stageGroups = ['지원', '서류 마감', '인적성', '면접', '최종 발표']
+  const normalizeStage = (stage?: string) => stage === '서류 마감' ? '서류 전형' : stage
+  const stageEnglishLabel = (stage: string) => ({ '지원': 'Applied', '서류 전형': 'Application screening', '서류 마감': 'Application screening', '인적성': 'Aptitude test', '1차 면접': '1st interview', '2차 면접': '2nd interview', '최종 발표': 'Final result', '입사 준비': 'Onboarding preparation' }[stage] ?? stage)
+  const stageGroups = ['지원', '서류 전형', '인적성', '1차 면접', '2차 면접']
   const postingTimelines = new Map<string, Map<string, Date>>()
   activityEvents.forEach(event => {
-    if (!event.stage) return
+    const stage = normalizeStage(event.stage)
+    if (!stage) return
     const key = `${event.company ?? ''}|${event.posting || event.role || event.id}`
     const timeline = postingTimelines.get(key) ?? new Map<string, Date>()
     const date = dateFrom(event.start.slice(0, 10))
-    const prior = timeline.get(event.stage)
-    if (!prior || date < prior) timeline.set(event.stage, date)
+    const prior = timeline.get(stage)
+    if (!prior || date < prior) timeline.set(stage, date)
     postingTimelines.set(key, timeline)
   })
   const leadTimes = stageGroups.slice(1).map((stage, index) => {
     const values = [...postingTimelines.values()].flatMap(timeline => {
-      const previous = timeline.get(stageGroups[index])
+      const previous = timeline.get(normalizeStage(stageGroups[index]) ?? '')
       const next = timeline.get(stage)
       return previous && next && next >= previous ? [Math.round((next.getTime() - previous.getTime()) / 86400000)] : []
     })
@@ -405,16 +470,17 @@ export default function CalendarPage() {
   const similarPostingEvents = events.filter(event => event.company && event.industry && (!activityIndustry || event.industry === activityIndustry) && (!activityCompany || event.company === activityCompany) && (!activityPosting || event.posting !== activityPosting) && (!activityRole || event.role === activityRole))
   const similarTimelines = new Map<string, Map<string, Date>>()
   similarPostingEvents.forEach(event => {
-    if (!event.stage) return
+    const stage = normalizeStage(event.stage)
+    if (!stage) return
     const timeline = similarTimelines.get(event.posting ?? event.id) ?? new Map<string, Date>()
     const date = dateFrom(event.start.slice(0, 10))
-    const prior = timeline.get(event.stage)
-    if (!prior || date < prior) timeline.set(event.stage, date)
+    const prior = timeline.get(stage)
+    if (!prior || date < prior) timeline.set(stage, date)
     similarTimelines.set(event.posting ?? event.id, timeline)
   })
   const similarStageLeadTimes = stageGroups.slice(1).map((stage, index) => {
     const values = [...similarTimelines.values()].flatMap(timeline => {
-      const before = timeline.get(stageGroups[index]); const after = timeline.get(stage)
+      const before = timeline.get(normalizeStage(stageGroups[index]) ?? ''); const after = timeline.get(stage)
       return before && after && after >= before ? [Math.round((after.getTime() - before.getTime()) / 86400000)] : []
     })
     return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null
@@ -428,9 +494,10 @@ export default function CalendarPage() {
   const completedOutcomes = [...outcomeByApplication.values()]
   const acceptedOutcomes = completedOutcomes.filter(event => event.outcome === 'passed' || event.outcome === 'accepted').length
   const stageLoad = [
-    { name: tx('서류 마감', 'Application deadlines'), count: activityEvents.filter(event => event.stage === '서류 마감' || /마감|deadline/i.test(`${event.title} ${event.notes}`)).length, color: '#E87575' },
-    { name: tx('인적성', 'Aptitude tests'), count: activityEvents.filter(event => event.stage === '인적성' || /인적성|적성검사|aptitude/i.test(`${event.title} ${event.notes}`)).length, color: '#EAA454' },
-    { name: tx('면접', 'Interviews'), count: activityEvents.filter(event => event.stage === '면접' || /면접|interview/i.test(`${event.title} ${event.notes}`)).length, color: '#2F6DCC' },
+    { name: tx('마감 일정', 'Deadlines'), count: activityEvents.filter(event => /마감|deadline/i.test(`${event.title} ${event.notes}`)).length, color: '#E87575' },
+    { name: tx('인적성', 'Aptitude tests'), count: activityEvents.filter(event => normalizeStage(event.stage) === '인적성' || /인적성|적성검사|aptitude/i.test(`${event.title} ${event.notes}`)).length, color: '#EAA454' },
+    { name: tx('1차 면접', '1st interviews'), count: activityEvents.filter(event => normalizeStage(event.stage) === '1차 면접').length, color: '#2F6DCC' },
+    { name: tx('2차 면접', '2nd interviews'), count: activityEvents.filter(event => normalizeStage(event.stage) === '2차 면접').length, color: '#9270C5' },
   ]
   const stageLoadTotal = stageLoad.reduce((total, item) => total + item.count, 0)
   const focusedStageEvents = activityEvents.filter(event => {
@@ -445,20 +512,43 @@ export default function CalendarPage() {
   const averageLeadTime = leadTimeValues.length ? Math.round(leadTimeValues.reduce((sum, value) => sum + value, 0) / leadTimeValues.length) : null
   const selectedPostingEvents = activityEvents.filter(event => !activityPosting || event.posting === activityPosting).sort((a, b) => a.start.localeCompare(b.start))
   const lastPostingEvent = selectedPostingEvents.at(-1)
-  const lastStageIndex = lastPostingEvent ? stageGroups.indexOf(lastPostingEvent.stage ?? '지원') : -1
+  const lastStageIndex = lastPostingEvent ? stageGroups.indexOf(normalizeStage(lastPostingEvent.stage ?? '지원') ?? '') : -1
   const predictedNextStage = lastStageIndex >= 0 && lastStageIndex < stageGroups.length - 1 ? stageGroups[lastStageIndex + 1] : null
   const nextStageLeadTime = lastStageIndex >= 0 && lastStageIndex < similarStageLeadTimes.length ? similarStageLeadTimes[lastStageIndex] ?? averageLeadTime : averageLeadTime
   const estimatedNextDate = lastPostingEvent && nextStageLeadTime !== null ? localDate(addDays(dateFrom(lastPostingEvent.start.slice(0, 10)), nextStageLeadTime)) : null
   const outcomeRate = completedOutcomes.length ? Math.round(acceptedOutcomes / completedOutcomes.length * 100) : null
+  const applicationKey = (event: EventItem) => `${event.industry ?? ''}|${event.company ?? ''}|${event.posting || event.role || event.id}`
+  const funnelApplications = activityEvents.filter(event => normalizeStage(event.stage) === '지원' && event.outcome === 'pending').sort((a, b) => a.start.localeCompare(b.start))
+  const funnelPassCount = (applications: EventItem[], stage: string) => {
+    const keys = new Set(applications.map(applicationKey))
+    return new Set(activityEvents.filter(event => keys.has(applicationKey(event)) && normalizeStage(event.stage) === stage && (event.outcome === 'passed' || event.outcome === 'accepted')).map(applicationKey)).size
+  }
+  const applicationFunnelRows = [50, 100, 200, 300].filter(count => funnelApplications.length >= count).map(count => {
+    const cohort = funnelApplications.slice(0, count)
+    const documentPassed = funnelPassCount(cohort, '서류 전형')
+    const aptitudePassed = funnelPassCount(cohort, '인적성')
+    const firstInterviewPassed = funnelPassCount(cohort, '1차 면접')
+    const secondInterviewPassed = funnelPassCount(cohort, '2차 면접')
+    return { count, documentPassed, aptitudeAttempts: documentPassed, aptitudePassed, firstInterviewAttempts: aptitudePassed, firstInterviewPassed, secondInterviewAttempts: firstInterviewPassed, secondInterviewPassed }
+  })
+  const formatFunnelRate = (passed: number, attempts: number) => `${attempts ? (passed / attempts * 100).toFixed(1) : '0.0'}% (${passed}/${attempts})`
+  const selectedFunnelRow = applicationFunnelRows.find(row => row.count === selectedFunnelCount) ?? applicationFunnelRows.at(-1) ?? null
+  const selectedFunnelStages = selectedFunnelRow ? [
+    { key: 'applications', label: tx('지원 완료','Applications submitted'), count: selectedFunnelRow.count, attempts: selectedFunnelRow.count, passed: selectedFunnelRow.count },
+    { key: 'documents', label: tx('서류 합격','Resume passed'), count: selectedFunnelRow.documentPassed, attempts: selectedFunnelRow.count, passed: selectedFunnelRow.documentPassed },
+    { key: 'aptitude', label: tx('인적성 합격','Aptitude passed'), count: selectedFunnelRow.aptitudePassed, attempts: selectedFunnelRow.aptitudeAttempts, passed: selectedFunnelRow.aptitudePassed },
+    { key: 'first-interview', label: tx('1차 면접 합격','1st interview passed'), count: selectedFunnelRow.firstInterviewPassed, attempts: selectedFunnelRow.firstInterviewAttempts, passed: selectedFunnelRow.firstInterviewPassed },
+    { key: 'second-interview', label: tx('2차 면접 합격','2nd interview passed'), count: selectedFunnelRow.secondInterviewPassed, attempts: selectedFunnelRow.secondInterviewAttempts, passed: selectedFunnelRow.secondInterviewPassed },
+  ] : []
   const stageOutcomeRows = stageGroups.map(stage => {
-    const records = activityEvents.filter(event => event.stage === stage && (event.outcome === 'passed' || event.outcome === 'rejected' || event.outcome === 'accepted'))
+    const records = activityEvents.filter(event => normalizeStage(event.stage) === stage && (event.outcome === 'passed' || event.outcome === 'rejected' || event.outcome === 'accepted'))
     const passed = records.filter(event => event.outcome === 'passed' || event.outcome === 'accepted').length
     return { stage, passed, total: records.length, rate: records.length ? Math.round(passed / records.length * 100) : null }
   }).filter(item => item.total > 0)
   const todayKey = localDate(today)
-  const fmtMonth = new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR', { year: 'numeric', month: 'long' })
-  const fmtDay = (date: Date, options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', weekday: 'short' }) => new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR', options).format(date)
-  const fmtHour = (value: string) => new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR', { hour: '2-digit', minute: '2-digit', hour12: timeFormat === 'ampm', timeZone: timezone }).format(new Date(value))
+  const fmtMonth = new Intl.DateTimeFormat(localeTags[locale], { year: 'numeric', month: 'long' })
+  const fmtDay = (date: Date, options: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', weekday: 'short' }) => new Intl.DateTimeFormat(localeTags[locale], options).format(date)
+  const fmtHour = (value: string) => new Intl.DateTimeFormat(localeTags[locale], { hour: '2-digit', minute: '2-digit', hour12: timeFormat === 'ampm', timeZone: timezone }).format(new Date(value))
   const weekOfMonth = Math.ceil((activeDate.getDate() + monthStart(activeDate).getDay()) / 7)
   const shortMonth = `${String(activeDate.getFullYear()).slice(-2)}.${pad(activeDate.getMonth() + 1)}`
   const calendarTitle = view === 'year' ? String(activeDate.getFullYear())
@@ -474,7 +564,7 @@ export default function CalendarPage() {
   const printMonthOffset = printMonthFirst.getDay()
   const printMonthCells = Array.from({ length: 42 }, (_, i) => addDays(printMonthFirst, i - printMonthOffset))
 
-  function shiftPeriod(direction: number) {
+  const shiftPeriod = useCallback((direction: number) => {
     if (view === 'year') {
       const year = activeDate.getFullYear() + direction
       const day = Math.min(activeDate.getDate(), new Date(year, activeDate.getMonth() + 1, 0).getDate())
@@ -482,7 +572,7 @@ export default function CalendarPage() {
     }
     else if (view === 'month' || view === 'list') setActiveDate(new Date(activeDate.getFullYear(), activeDate.getMonth() + direction, 1))
     else setActiveDate(addDays(activeDate, direction * (view === 'week' ? 7 : 1)))
-  }
+  }, [activeDate, view])
   function openCreate(date = activeDate) {
     setEditing(null); setTitle(''); setCategory('개인'); setNotes(''); setLocation('')
     setEventIndustry(''); setEventCompany(''); setEventPosting(''); setEventRole(''); setEventStage(''); setEventOutcome('pending')
@@ -517,8 +607,8 @@ export default function CalendarPage() {
     if (category === name) setCategory(fallback)
   }
   function openEdit(event: EventItem) {
-    setEditing(event); setTitle(event.title); setStart(event.start); setEnd(event.end)
-    setCategory(event.category); setNotes(event.notes); setLocation(event.location); setFormOpen(true)
+    setEditing(event); setTitle(localizeSeedText(event, event.title)); setStart(event.start); setEnd(event.end)
+    setCategory(event.category); setNotes(localizeSeedText(event, event.notes)); setLocation(localizeSeedText(event, event.location)); setFormOpen(true)
     setEventIndustry(event.industry ?? ''); setEventCompany(event.company ?? ''); setEventPosting(event.posting ?? '')
     setEventRole(event.role ?? ''); setEventStage(event.stage ?? ''); setEventOutcome(event.outcome ?? 'pending')
   }
@@ -531,39 +621,52 @@ export default function CalendarPage() {
   }
 
   useEffect(() => {
+    const onCaptureKeyDown = (event: KeyboardEvent) => {
+      if (!capturingShortcut) return
+      if (event.key === 'Escape') { event.preventDefault(); setCapturingShortcut(null); return }
+      if (['Control','Shift','Alt','Meta'].includes(event.key)) return
+      event.preventDefault(); event.stopPropagation()
+      const key = event.key.toLowerCase()
+      if (key.length !== 1 || !/^[a-z0-9]$/.test(key)) { setCapturingShortcut(null); return }
+      const binding = [event.ctrlKey || event.metaKey ? 'ctrl' : '', event.shiftKey ? 'shift' : '', key].filter(Boolean).join('+')
+      setShortcutBindings(current => ({ ...current, [capturingShortcut]: binding }))
+      setCapturingShortcut(null)
+    }
+    if (capturingShortcut) {
+      window.addEventListener('keydown', onCaptureKeyDown, true)
+      return () => window.removeEventListener('keydown', onCaptureKeyDown, true)
+    }
     if (!shortcutsEnabled) return
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null
       const editingText = !!target && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
       const key = event.key.toLowerCase()
-      if ((event.ctrlKey || event.metaKey) && key === 's' && formOpen) {
-        event.preventDefault()
-        document.querySelector<HTMLFormElement>('.event-form')?.requestSubmit()
-        return
-      }
-      if ((event.ctrlKey || event.metaKey) && key === 'z' && formOpen) {
-        event.preventDefault(); setFormOpen(false); setEditing(null); return
-      }
-      if (editingText || event.ctrlKey || event.metaKey || event.altKey) return
-      if (event.shiftKey) {
-        if (key === 'm') { event.preventDefault(); setPage('mypage') }
-        else if (key === 'i') { event.preventDefault(); setPage('calendar') }
-        return
-      }
-      if (key === '1') setView('day')
-      else if (key === '2') setView('week')
-      else if (key === '3') setView('month')
-      else if (key === '4') setView('list')
-      else if (key === '5') setView('year')
-      else if (key === 'o' && userEmail) setPage('mypage')
-      else if (key === 's') setActiveDate(new Date(today.getFullYear(), today.getMonth(), today.getDate()))
-      else if ((key === 'q' || key === 'w') && page === 'calendar' && !formOpen) openCreate(activeDate)
-      else if (key === 'p' && page === 'calendar') shiftPeriod(-1)
-      else if (key === 'n' && page === 'calendar') shiftPeriod(1)
+      if (event.altKey) return
+      const binding = [event.ctrlKey || event.metaKey ? 'ctrl' : '', event.shiftKey ? 'shift' : '', key].filter(Boolean).join('+')
+      const action = (Object.keys(shortcutBindings) as ShortcutAction[]).find(id => shortcutBindings[id] === binding)
+      if (!action) return
+      if (editingText && !['save','close'].includes(action)) return
+      if (['save','close'].includes(action) && !formOpen) return
+      if (!['save','close'].includes(action) && (event.ctrlKey || event.metaKey)) return
+      event.preventDefault()
+      if (action === 'save') document.querySelector<HTMLFormElement>('.event-form')?.requestSubmit()
+      else if (action === 'close') { setFormOpen(false); setEditing(null) }
+      else if (action === 'day') setView('day')
+      else if (action === 'week') setView('week')
+      else if (action === 'month') setView('month')
+      else if (action === 'year') setView('year')
+      else if (action === 'list') setView('list')
+      else if (action === 'applications') setPage('applications')
+      else if (action === 'mypage' && userEmail) setPage('mypage')
+      else if (action === 'calendar') setPage('calendar')
+      else if (action === 'today') setActiveDate(new Date(today.getFullYear(), today.getMonth(), today.getDate()))
+      else if (action === 'new' && page === 'calendar' && !formOpen) openCreate(activeDate)
+      else if (action === 'previous' && page === 'calendar') shiftPeriod(-1)
+      else if (action === 'next' && page === 'calendar') shiftPeriod(1)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [shortcutsEnabled, formOpen, userEmail, page, today, activeDate, view])
+  }, [shortcutsEnabled, shortcutBindings, capturingShortcut, formOpen, userEmail, page, activeDate, view, shiftPeriod])
   function deleteEvent(id: string) {
     setEvents(current => current.filter(event => event.id !== id)); setFormOpen(false); setNotice(tx('일정을 삭제했어요.','Event deleted.'))
   }
@@ -620,6 +723,7 @@ export default function CalendarPage() {
   async function deleteMemo(id: string) {
     const next = memos.filter(item => item.id !== id)
     setMemos(next)
+    setSelectedMemoId(null)
     const documentId = googleDocumentId(memoDocumentUrl)
     if (!documentId) { setNotice(tx('메모 문서가 등록되지 않았어요.','No memo document is registered.')); return }
     try { await saveMemoArchive(documentId, next); setEditingMemoId(null); setMemoTitle(''); setMemoContent(''); setNotice(tx('메모를 삭제했어요.','Memo deleted.')) }
@@ -709,12 +813,12 @@ export default function CalendarPage() {
     const start = addDays(first, -first.getDay())
     return Array.from({ length: 42 }, (_, index) => addDays(start, index))
   }
-  const activityRangeLabel = (value: string) => new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR', { month: 'short', day: 'numeric' }).format(dateFrom(value))
+  const activityRangeLabel = (value: string) => new Intl.DateTimeFormat(localeTags[locale], { month: 'short', day: 'numeric' }).format(dateFrom(value))
   const activityChartDateLabel = (ratio: number) => {
     const from = dateFrom(activityDateFrom)
     const to = dateFrom(activityDateTo)
     const date = addDays(from, Math.round((to.getTime() - from.getTime()) / 86400000 * ratio))
-    return `${new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(date)} UTC`
+    return `${new Intl.DateTimeFormat(localeTags[locale], { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(date)} UTC`
   }
   const chooseActivityRangeDate = (value: string) => {
     if (!activityRangeStart) {
@@ -741,24 +845,15 @@ export default function CalendarPage() {
     setActivityDatePickerOpen(false)
   }
   const usageDetailGroups = [
-    { key: 'agent', title: tx('\uC5D0\uC774\uC804\uD2B8 API','Agent API'), rows: [
-      ['completion', tx('\uC751\uB2F5 \uBC0F \uCC44\uD305 Completion','Responses and chat Completion'), '0', '0', '0', '0', '—'],
-      ['image', tx('\uC774\uBBF8\uC9C0','Images'), '0', '—', '—', '—', tx('\uC774\uBBF8\uC9C0 0\uAC1C','0 images')],
-      ['web', tx('\uC6F9 \uAC80\uC0C9','Web search'), '0', '—', '—', '—', '—'],
-      ['container', tx('OpenAI\uAC00 \uD638\uC2A4\uD305\uD558\uB294 \uCEE8\uD14C\uC774\uB108','OpenAI-hosted containers'), '—', '—', '—', '—', tx('\uC138\uC158 0\uAC1C','0 sessions')],
+    { key: 'agent', title: tx('웹 ChatGPT 사용','ChatGPT web usage'), rows: [
+      ['coding', tx('풀스택 구현·코드베이스 분석·테스트','Full-stack builds, codebase analysis, tests'), '1,600', '4,500,000', '1,500,000', '6,000,000', tx('리필 크레딧 사용','Refill credits used')],
+      ['career', tx('300개 기업 리서치·자소서 첨삭·음성 면접','300-company research, resume edits, voice interviews'), '1,200', '21,000,000', '7,000,000', '28,000,000', '—'],
+      ['contest', tx('논문 요약·심사 검증·발표 Q&A','Paper summaries, judging review, pitch Q&A'), '450', '8,300,000', '2,700,000', '11,000,000', '—'],
+      ['study', tx('교재 PDF 요약·오답 분석·변형 문제','Study PDF summaries, error analysis, practice questions'), '350', '3,800,000', '1,200,000', '5,000,000', '—'],
+      ['planning', tx('주간 회고·지원률 추적','Weekly review and application tracking'), '250', '2,400,000', '600,000', '3,000,000', '—'],
     ] },
-    { key: 'direct', title: tx('API \uC9C1\uC811 \uD638\uCD9C','Direct API calls'), rows: [
-      ['completion', tx('\uC751\uB2F5 \uBC0F \uCC44\uD305 Completion','Responses and chat Completion'), '0', '0', '0', '0', '—'],
-      ['decision', tx('\uACB0\uC815','Decision'), '0', '0', '0', '0', '—'],
-      ['image', tx('\uC774\uBBF8\uC9C0','Images'), '0', '—', '—', '—', tx('\uC774\uBBF8\uC9C0 0\uAC1C','0 images')],
-      ['web', tx('\uC6F9 \uAC80\uC0C9','Web search'), '0', '—', '—', '—', '—'],
-      ['file', tx('\uD30C\uC77C \uAC80\uC0C9','File search'), '0', '—', '—', '—', '—'],
-      ['moderation', tx('\uBAA8\uB354\uB808\uC774\uC158','Moderation'), '0', '0', '—', '0', '—'],
-      ['embedding', tx('\uC784\uBCA0\uB529','Embeddings'), '0', '0', '—', '0', '—'],
-      ['speech', tx('\uC74C\uC131 \uBC1C\uD654','Speech generation'), '0', '—', '—', '—', tx('0\uC790','0 chars')],
-      ['transcription', tx('\uC74C\uC131 \uBC18\uD658\uC4F0\uAE30','Speech transcription'), '0', '—', '—', '—', '0.00s'],
-      ['vector', tx('\uBCA1\uD130 \uC800\uC7A5\uC18C','Vector stores'), '—', '—', '—', '—', tx('\uC0AC\uC6A9\uD560 \uC218 \uC5C6\uC74C','Unavailable')],
-      ['code', tx('\uCF54\uB4DC \uC778\uD130\uD504\uB9AC\uD130 \uC138\uC158','Code interpreter sessions'), '—', '—', '—', '—', tx('\uC138\uC158 0\uAC1C','0 sessions')],
+    { key: 'direct', title: tx('개발 API 직접 호출','Direct development API calls'), rows: [
+      ['completion', tx('코딩 에이전트 API 호출','Coding agent API calls'), '10,000', '46,000,000', '16,000,000', '62,000,000', tx('API 추가 결제 포함','Includes additional API purchases')],
     ] },
   ] as const
   const tokenMetricDefinitions = [
@@ -771,35 +866,44 @@ export default function CalendarPage() {
     { key: 'audio-output', label: tx('\uCD9C\uB825 \uC624\uB514\uC624 \uD1A0\uD070','Output audio tokens'), color: '#d83d91' },
   ]
   const renderActivityMonth = (month: Date, monthIndex: number) => {
-    const weekdayLabels = en ? ['S', 'M', 'T', 'W', 'T', 'F', 'S'] : ['\uC77C', '\uC6D4', '\uD654', '\uC218', '\uBAA9', '\uAE08', '\uD1A0']
+    const weekdayLabels = weekdayNamesFor(locale, 'narrow')
     return <section className="activity-calendar-month" key={monthIndex}>
-      <div className="activity-calendar-month-heading">{monthIndex === 0 ? <button className="activity-calendar-nav" onClick={() => setActivityCalendarMonth(current => new Date(current.getFullYear(), current.getMonth() - 1, 1))} aria-label={tx('\uC774\uC804 \uC6D4','Previous month')}><ChevronLeft size={16}/></button> : <span/>}<strong>{new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR', { year: 'numeric', month: 'long' }).format(month)}</strong>{monthIndex === 1 ? <button className="activity-calendar-nav" onClick={() => setActivityCalendarMonth(current => new Date(current.getFullYear(), current.getMonth() + 1, 1))} aria-label={tx('\uB2E4\uC74C \uC6D4','Next month')}><ChevronRight size={16}/></button> : <span/>}</div>
+      <div className="activity-calendar-month-heading">{monthIndex === 0 ? <button className="activity-calendar-nav" onClick={() => setActivityCalendarMonth(current => new Date(current.getFullYear(), current.getMonth() - 1, 1))} aria-label={tx('\uC774\uC804 \uC6D4','Previous month')}><ChevronLeft size={16}/></button> : <span/>}<strong>{new Intl.DateTimeFormat(localeTags[locale], { year: 'numeric', month: 'long' }).format(month)}</strong>{monthIndex === 1 ? <button className="activity-calendar-nav" onClick={() => setActivityCalendarMonth(current => new Date(current.getFullYear(), current.getMonth() + 1, 1))} aria-label={tx('\uB2E4\uC74C \uC6D4','Next month')}><ChevronRight size={16}/></button> : <span/>}</div>
       <div className="activity-calendar-grid">{weekdayLabels.map((label, index) => <span key={`${label}-${index}`} className={index === 0 ? 'sunday' : index === 6 ? 'saturday' : ''}>{label}</span>)}{activityMonthDates(month).map((date, index) => {
         const value = localDate(date)
         const inMonth = date.getMonth() === month.getMonth()
         const rangeStart = activityRangeStart ?? activityDateFrom
         const isInRange = value >= activityDateFrom && value <= activityDateTo
-        return inMonth ? <button key={index} type="button" className={`${isInRange ? 'in-range' : ''} ${value === rangeStart ? 'range-start' : ''} ${value === activityDateTo ? 'range-end' : ''}`} onClick={() => chooseActivityRangeDate(value)} aria-label={new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR', { dateStyle: 'full' }).format(date)}>{date.getDate()}</button> : <span key={index} className="outside-month"/> 
+        return inMonth ? <button key={index} type="button" className={`${isInRange ? 'in-range' : ''} ${value === rangeStart ? 'range-start' : ''} ${value === activityDateTo ? 'range-end' : ''}`} onClick={() => chooseActivityRangeDate(value)} aria-label={new Intl.DateTimeFormat(localeTags[locale], { dateStyle: 'full' }).format(date)}>{date.getDate()}</button> : <span key={index} className="outside-month"/>
       })}</div>
     </section>
   }
 
+  const eventConflicts = formOpen ? events.flatMap(item => {
+    if (item.id === editing?.id) return []
+    const overlaps = start < item.end && end > item.start
+    const minutesApart = Math.min(Math.abs(new Date(start).getTime()-new Date(item.end).getTime()), Math.abs(new Date(item.start).getTime()-new Date(end).getTime())) / 60000
+    const travelGap = !overlaps && Boolean(location && item.location && location !== item.location) && start.slice(0,10) === item.start.slice(0,10) && minutesApart < 30
+    return overlaps || travelGap ? [{ item, travelGap }] : []
+  }) : []
   return (
-    <div className="career-app">
+    <div className={`career-app ${page === 'gpt' ? 'career-app-chat' : ''}`}>
       <header className={`topbar ${page === 'home' ? 'home-topbar' : ''}`}>
         <a className="brand" href={userEmail ? '#calendar' : '#home'} aria-label="Career Control home" onClick={event => { event.preventDefault(); setPage(userEmail ? 'calendar' : 'home') }}><span className="brand-mark"><img src={logo} alt="" /></span><span>Career Control</span></a>
         {page !== 'home' && <nav className="primary-nav" aria-label={tx('주 메뉴','Main navigation')}>
           <a className={page === 'calendar' ? 'active' : ''} href="#calendar" onClick={event => { event.preventDefault(); setPage('calendar') }}>{tx('일정','Calendar')}</a>
-          <a className={page === 'gpt' ? 'active' : ''} href="#gpt" onClick={event => { event.preventDefault(); setPage('gpt') }}>GPT</a>
+          <a className={page === 'applications' ? 'active' : ''} href="#applications" onClick={event => { event.preventDefault(); setPage('applications') }}>{tx('\uC9C0\uC6D0 \uD604\uD669','Applications')}</a>
+          <a className={page === 'gpt' ? 'active' : ''} href="#gpt" onClick={event => { event.preventDefault(); setPage('gpt') }}>ChatGPT</a>
           <a className={page === 'notes' ? 'active' : ''} href="#notes" onClick={event => { event.preventDefault(); setPage('notes') }}>{tx('메모','Notes')}</a>
-          <div className={`nav-activity-menu ${activityMenuOpen ? 'open' : ''}`} onMouseEnter={() => setActivityMenuOpen(true)} onMouseLeave={() => setActivityMenuOpen(false)}>
-            <button type="button" className={`nav-activity-trigger ${page === 'activity' ? 'active' : ''}`} aria-expanded={activityMenuOpen} onClick={() => setActivityMenuOpen(open => !open)}>{tx('\uD65C\uB3D9 \uD1B5\uACC4','Activity')}<ChevronDown size={13}/></button>
+          <div className={'nav-activity-menu ' + (activityMenuOpen ? 'open' : '')}>
+            <button type="button" className={'nav-activity-trigger ' + (page === 'activity' ? 'active' : '')} aria-expanded={activityMenuOpen} onClick={() => setActivityMenuOpen(open => !open)}>{tx('\uD65C\uB3D9 \uD1B5\uACC4','Activity')}<ChevronDown size={13}/></button>
             {activityMenuOpen && <div className="nav-activity-dropdown" role="menu">
-              {([ ['usage', tx('OpenAI \uC0AC\uC6A9\uB7C9','OpenAI usage')], ['company', tx('\uD68C\uC0AC\uBCC4','By company')], ['schedule', tx('\uC77C\uC815\uBCC4','By schedule')] ] as const).map(([mode, label]) => <button key={mode} type="button" role="menuitem" className={activityMode === mode ? 'selected' : ''} onClick={() => { setActivityMode(mode); setPage('activity'); setActivityMenuOpen(false) }}>{label}</button>)}
+              {([ ['usage', tx('OpenAI \uC0AC\uC6A9\uB7C9','OpenAI usage')], ['company', tx('\uD68C\uC0AC\uBCC4','By company')], ['schedule', tx('\uC77C\uC815\uBCC4','By schedule')], ['goals', tx('\uBAA9\uD45C/\uD398\uC774\uC2A4','Goals / Pace')] ] as const).map(([mode, label]) => <button key={mode} type="button" role="menuitem" className={activityMode === mode ? 'selected' : ''} onClick={() => { setActivityMode(mode); setPage('activity'); setActivityMenuOpen(false) }}>{label}</button>)}
             </div>}
           </div>
         </nav>}
         {(page !== 'home' || !userEmail) && <div className={`top-actions ${page === 'home' ? 'home-top-actions' : ''}`}>
+          <label className="language-picker"><span className="sr-only">{languageSelectLabels[locale]}</span><select value={locale} onChange={event => setLocale(event.target.value as Locale)} aria-label={languageSelectLabels[locale]}>{localeOptions.map(option => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
           <button className={`icon-button theme-toggle ${theme === 'dark' ? 'is-dark' : ''}`} onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} aria-label={theme === 'light' ? tx('다크 모드로 전환','Switch to dark mode') : tx('라이트 모드로 전환','Switch to light mode')} title={theme === 'light' ? tx('다크 모드로 전환','Switch to dark mode') : tx('라이트 모드로 전환','Switch to light mode')}><span className="theme-toggle-icon theme-toggle-sun" aria-hidden="true"><Sun size={18}/></span><span className="theme-toggle-icon theme-toggle-moon" aria-hidden="true"><Moon size={18}/></span></button>
           <div className="device-toggle" aria-label={tx('화면 모드','Layout mode')}>
             <button className={device === 'desktop' ? 'selected' : ''} onClick={() => setDevice('desktop')} aria-label={tx('컴퓨터 보기','Desktop layout')} title={tx('컴퓨터 보기','Desktop layout')}><Monitor size={16} /></button>
@@ -824,7 +928,7 @@ export default function CalendarPage() {
       </main> : page === 'mypage' && userEmail ? <main className="my-page">
         <section className="mypage-card account-card"><div className="mypage-card-title"><div className="account-card-copy"><h2>{tx('\uB85C\uADF8\uC778 \uACC4\uC815','Login account')}</h2><div className="account-identity"><p>{userEmail}</p>{userProvider === 'google' && <><span className="account-status-badge primary">Primary</span><span className="account-status-badge verified">Verified</span><span className="account-status-badge connected">Connected to Google</span></>}</div></div></div></section>
         <section className="mypage-card schedule-settings-card"><h2>{tx('\uC77C\uC815 \uC124\uC815','Calendar settings')}</h2><div className="schedule-settings">
-          <div className="schedule-setting-row"><strong>{tx('\uD55C \uC8FC\uC758 \uC2DC\uC791','Week starts')}</strong><div className="schedule-setting-controls"><label><input type="radio" name="week-start" checked={weekStartsOn === 'sunday'} onChange={() => setWeekStartsOn('sunday')}/>{tx('\uC77C\uC694\uC77C','Sunday')}</label><label><input type="radio" name="week-start" checked={weekStartsOn === 'monday'} onChange={() => setWeekStartsOn('monday')}/>{tx('\uC6D4\uC694\uC77C','Monday')}</label><label className="setting-inline-check"><input type="checkbox" checked={weekStartsToday} onChange={event => setWeekStartsToday(event.target.checked)}/>{tx('\uC8FC\uAC04 \uBDF0 \'\uC624\uB298\'\uBD80\uD130 \uC2DC\uC791','Start weekly view from today')}<button type="button" className="setting-help" title={tx('\uC8FC\uAC04 \uBDF0\uC758 \uCCAB\uC9F8 \uB0A0\uC744 \uC624\uB298\uB85C \uC2DC\uC791\uD574\uC694.','Start the weekly view on the current day.')} aria-label={tx('\uC124\uC815 \uB3C4\uC6C0\uB9D0','Setting help')}>?</button></label></div></div>
+          <div className="schedule-setting-row"><strong>{tx('\uD55C \uC8FC\uC758 \uC2DC\uC791','Week starts')}</strong><div className="schedule-setting-controls"><label><input type="radio" name="week-start" checked={weekStartsOn === 'sunday'} onChange={() => setWeekStartsOn('sunday')}/>{tx('\uC77C\uC694\uC77C','Sunday')}</label><label><input type="radio" name="week-start" checked={weekStartsOn === 'monday'} onChange={() => setWeekStartsOn('monday')}/>{tx('\uC6D4\uC694\uC77C','Monday')}</label><div className="setting-inline-check"><label><input type="checkbox" checked={weekStartsToday} onChange={event => setWeekStartsToday(event.target.checked)}/>{tx('\uC8FC\uAC04 \uBDF0 \'\uC624\uB298\'\uBD80\uD130 \uC2DC\uC791','Start weekly view from today')}</label><span className="setting-help-wrap"><button type="button" className="setting-help" aria-expanded={weekStartHelpOpen} aria-controls="week-start-help" aria-label={tx('\uC8FC\uAC04 \uBDF0 \'\uC624\uB298\'\uBD80\uD130 \uC2DC\uC791 \uC548\uB0B4','Help about starting weekly view from today')} onClick={() => setWeekStartHelpOpen(open => !open)}>?</button>{weekStartHelpOpen && <span id="week-start-help" className="setting-help-popover" role="tooltip"><strong>{tx('\uCF1C\uC9D0 (ON)','On')}</strong><span>{tx('\uC624\uB298 \uB0A0\uC9DC\uB97C \uB9E8 \uC67C\uCABD \uCCAB \uBC88\uC9F8 \uCE78\uC5D0 \uBC30\uCE58\uD558\uACE0, \uC55E\uC73C\uB85C \uB2E4\uAC00\uC62C 7\uC77C\uAC04\uC758 \uC77C\uC815\uC744 \uBCF4\uC5EC\uC90D\uB2C8\uB2E4.','Places today in the leftmost column and shows the next seven days.')}</span><strong>{tx('\uAFBC\uC9D0 (OFF)','Off')}</strong><span>{tx('\uC124\uC815\uD55C \uC8FC\uC758 \uC2DC\uC791 \uC694\uC77C(\uC77C\uC694\uC77C \uB610\uB294 \uC6D4\uC694\uC77C)\uC744 \uAE30\uC900\uC73C\uB85C \uD55C \uC8FC \uC804\uCCB4 \uC77C\uC815\uC744 \uACE0\uC815\uD574 \uBCF4\uC5EC\uC90D\uB2C8\uB2E4.','Shows the full week anchored to the selected start day, Sunday or Monday.')}</span></span>}</span></div></div></div>
           <div className="schedule-setting-row"><strong>{tx('\uC2DC\uAC04 \uD45C\uC2DC','Time format')}</strong><div className="schedule-setting-controls"><label><input type="radio" name="time-format" checked={timeFormat === 'ampm'} onChange={() => setTimeFormat('ampm')}/>{tx('\uC624\uC804/\uC624\uD6C4','AM/PM')}</label><label><input type="radio" name="time-format" checked={timeFormat === '24h'} onChange={() => setTimeFormat('24h')}/>{tx('24\uC2DC\uAC04','24-hour')}</label></div></div>
           <div className="schedule-setting-row"><strong>{tx('\uC77C\uC815 \uD45C\uC2DC \uC2DC\uAC04','Visible schedule hours')}</strong><div className="schedule-setting-controls schedule-hours"><label>{tx('\uC2DC\uC791 \uC2DC\uAC04','Start')}<select value={displayStartTime} onChange={event => setDisplayStartTime(event.target.value)}>{timeChoices.map(value => <option key={value} value={value}>{formatTimeChoice(value)}</option>)}</select></label><label>{tx('\uC885\uB8CC \uC2DC\uAC04','End')}<select value={displayEndTime} onChange={event => setDisplayEndTime(event.target.value)}>{timeChoices.map(value => <option key={value} value={value}>{formatTimeChoice(value)}</option>)}</select></label></div></div>
           <div className="schedule-setting-row"><strong>{tx('\uC2DC\uAC04\uB300','Time zone')}</strong><div className="schedule-setting-controls schedule-timezone"><select aria-label={tx('\uAD6D\uAC00','Country')} value={selectedTimezoneRegion.id} onChange={event => { const region = timezoneRegions.find(item => item.id === event.target.value); if (region) setTimezone(region.zones[0].id) }}>{timezoneRegions.map(region => <option key={region.id} value={region.id}>{tx(region.nameKo, region.nameEn)}</option>)}</select><select aria-label={tx('\uB3C4\uC2DC \uC2DC\uAC04\uB300','City time zone')} value={timezone} onChange={event => setTimezone(event.target.value)}>{selectedTimezoneRegion.zones.map(zone => <option key={zone.id} value={zone.id}>{tx(zone.nameKo, zone.nameEn)} ({timezoneOffset(zone.id)})</option>)}</select></div></div>
@@ -832,12 +936,15 @@ export default function CalendarPage() {
         <section className="mypage-card alert-settings-card"><div className="alert-settings-heading"><div><h2>{tx('\uC54C\uB9BC \uC124\uC815','Notifications')}</h2><span>{tx('\uC77C\uC815 \uBBF8\uB9AC \uC54C\uB9BC \uC218\uC2E0 \uC124\uC815','Schedule reminder delivery')}</span></div><small>{tx('OFF\uB85C \uC124\uC815\uD558\uBA74 \uD574\uB2F9 \uC720\uD615\uC758 \uC54C\uB9BC\uC774 \uC77C\uC2DC\uC801\uC73C\uB85C \uC218\uC2E0\uB418\uC9C0 \uC54A\uC544\uC694.','Turn a notification type off to pause its delivery.')}</small></div><div className="alert-settings-options">
           <div className="alert-setting-option"><Monitor className="alert-setting-icon" size={38}/><div className="alert-option-copy"><strong>{tx('PC\uC6F9 \uD31D\uC5C5 \uC54C\uB9BC \uBC1B\uAE30','Desktop pop-up alerts')}</strong><button type="button" role="switch" aria-checked={desktopAlertsEnabled} className={`alert-toggle ${desktopAlertsEnabled ? 'enabled' : ''}`} onClick={() => setDesktopAlertsEnabled(enabled => !enabled)}><span>{desktopAlertsEnabled ? 'ON' : 'OFF'}</span></button></div></div>
           <div className="alert-setting-option"><Mail className="alert-setting-icon" size={38}/><div className="alert-option-copy"><strong>{tx('\uBA54\uC77C \uC54C\uB9BC \uBC1B\uAE30','Email alerts')}</strong><button type="button" role="switch" aria-checked={emailAlertsEnabled} className={`alert-toggle ${emailAlertsEnabled ? 'enabled' : ''}`} onClick={() => setEmailAlertsEnabled(enabled => !enabled)}><span>{emailAlertsEnabled ? 'ON' : 'OFF'}</span></button></div></div>
-          <div className="alert-setting-option calendar-app-alerts"><Smartphone className="alert-setting-icon" size={38}/><div className="alert-option-copy"><strong>{tx('\uCE98\uB9B0\uB354\uC571 \uC54C\uB9BC \uBC1B\uAE30','Calendar app alerts')}</strong><strong className="alert-platform-label">Android</strong><span>{tx('\uCE98\uB9B0\uB354\uC571 > \uC124\uC815 > \uC54C\uB9BC \uC124\uC815','Calendar app > Settings > Notifications')}</span><strong className="alert-platform-label">iOS</strong><span>{tx('\uAE30\uAE30 \uC124\uC815 > \uC54C\uB9BC > \uCE98\uB9B0\uB354','Device Settings > Notifications > Calendar')}</span></div></div>
+          <div className="alert-setting-option calendar-app-alerts"><Smartphone className="alert-setting-icon" size={38}/><div className="alert-option-copy"><strong>{tx('\uCE98\uB9B0\uB354\uC571 \uC54C\uB9BC \uBC1B\uAE30','Calendar app alerts')}</strong><div className="alert-platform-guidance"><div><strong className="alert-platform-label">Android</strong><span>{tx('\uCE98\uB9B0\uB354\uC571 > \uC124\uC815 > \uC54C\uB9BC \uC124\uC815','Calendar app > Settings > Notifications')}</span></div><div><strong className="alert-platform-label">iOS</strong><span>{tx('\uAE30\uAE30 \uC124\uC815 > \uC54C\uB9BC > \uCE98\uB9B0\uB354','Device Settings > Notifications > Calendar')}</span></div></div></div></div>
         </div></section>
-        <section className="mypage-card shortcut-settings-card"><div className="shortcut-settings-heading"><h2>{tx('\uB2E8\uCD95\uD0A4 \uC0AC\uC6A9','Keyboard shortcuts')}</h2><div className="schedule-setting-controls"><label><input type="radio" name="shortcuts-enabled" checked={shortcutsEnabled} onChange={() => setShortcutsEnabled(true)}/>{tx('\uC0AC\uC6A9\uD568','On')}</label><label><input type="radio" name="shortcuts-enabled" checked={!shortcutsEnabled} onChange={() => setShortcutsEnabled(false)}/>{tx('\uC0AC\uC6A9 \uC548 \uD568','Off')}</label></div></div><div className="shortcut-help-panel"><div className="shortcut-help-tip"><strong>TIP</strong><span>{tx('\uB2E8\uCD95\uD0A4\uB97C \uC774\uC6A9\uD558\uC5EC \uCE98\uB9B0\uB354\uB97C \uB354\uC6B1 \uD3B8\uB9AC\uD558\uAC8C \uC0AC\uC6A9\uD558\uC138\uC694.','Use shortcuts to navigate Career Control more quickly.')}</span></div><div className="shortcut-groups">
-          <div className="shortcut-group"><strong>{tx('\uCE98\uB9B0\uB354 \uBCF4\uAE30','Calendar views')}</strong>{[['1',tx('\uC77C\uAC04 \uBCF4\uAE30','Day view')],['2',tx('\uC8FC\uAC04 \uBCF4\uAE30','Week view')],['3',tx('\uC6D4\uAC04 \uBCF4\uAE30','Month view')],['4',tx('\uC5F0\uAC04 \uBCF4\uAE30','Year view')],['5',tx('\uC77C\uC815 \uBAA9\uB85D','Schedule list')],['O',tx('\uB9C8\uC774\uD398\uC774\uC9C0','My page')],['S',tx('\uC624\uB298 \uC77C\uC815 \uBCF4\uAE30','Today')]].map(([key,label])=><div className="shortcut-row" key={key}><kbd>{key}</kbd><span>{label}</span></div>)}</div>
-          <div className="shortcut-group"><strong>{tx('\uC77C\uC815 \uB4F1\uB85D','Create and save')}</strong><div className="shortcut-row"><kbd>Q</kbd><span>or</span><kbd>W</kbd><span>{tx('\uC0C8 \uC77C\uC815 \uCD94\uAC00','New event')}</span></div><div className="shortcut-row"><kbd>Ctrl</kbd><kbd>S</kbd><span>{tx('\uC77C\uC815 \uC800\uC7A5','Save event')}</span></div><div className="shortcut-row"><kbd>Ctrl</kbd><kbd>Z</kbd><span>{tx('\uC800\uC7A5\uD558\uC9C0 \uC54A\uACE0 \uB2EB\uAE30','Close without saving')}</span></div></div>
-          <div className="shortcut-group"><strong>{tx('\uD654\uBA74 \uC774\uB3D9','Navigate')}</strong><div className="shortcut-row"><kbd>Shift</kbd><kbd>M</kbd><span>{tx('\uB9C8\uC774\uD398\uC774\uC9C0\uB85C \uC774\uB3D9','Open My page')}</span></div><div className="shortcut-row"><kbd>Shift</kbd><kbd>I</kbd><span>{tx('\uC77C\uC815 \uD654\uBA74\uC73C\uB85C \uC774\uB3D9','Open calendar')}</span></div><div className="shortcut-row"><kbd>P</kbd><span>{tx('\uC774\uC804 \uAE30\uAC04\uC73C\uB85C \uC774\uB3D9','Previous period')}</span></div><div className="shortcut-row"><kbd>N</kbd><span>{tx('\uB2E4\uC74C \uAE30\uAC04\uC73C\uB85C \uC774\uB3D9','Next period')}</span></div></div>
+        <section className="mypage-card goal-settings-card"><h2>{tx('\uBAA9\uD45C \uC124\uC815','Goal settings')}</h2><div className="goal-settings-grid">
+          <label className="goal-settings-group"><strong>{tx('\uC9C0\uC6D0 \uBAA9\uD45C','Application target')}</strong><span>{tx('\uC9C0\uC6D0 \uC9C4\uD589 \uD398\uC774\uC2A4\uC5D0\uC11C \uAE30\uAC04\uBCC4 \uD604\uD669\uC744 \uD655\uC778\uD569\uB2C8\uB2E4.','Track applications within the selected period.')}</span><input type="number" min="1" value={goalTargets.applications} onChange={event => setGoalTargets(current => ({ ...current, applications: Math.max(1, Number(event.target.value) || 1) }))}/></label>
+          <div className="goal-settings-group"><strong>{tx('\uC790\uACA9\uC99D \uC9C4\uB3C4','Certification progress')}</strong><div className="goal-settings-fields"><label>{tx('\uBAA9\uD45C \uB2E8\uC6D0','Target units')}<input type="number" min="1" value={goalTargets.certificateTarget} onChange={event => setGoalTargets(current => ({ ...current, certificateTarget: Math.max(1, Number(event.target.value) || 1) }))}/></label><label>{tx('\uC644\uB8CC \uB2E8\uC6D0','Completed units')}<input type="number" min="0" value={goalTargets.certificateDone} onChange={event => setGoalTargets(current => ({ ...current, certificateDone: Math.max(0, Number(event.target.value) || 0) }))}/></label></div></div>
+          <div className="goal-settings-group"><strong>{tx('\uAC1C\uBC1C \uB9C8\uC77C\uC2A4\uD1A4','Development milestones')}</strong><div className="goal-settings-fields"><label>{tx('\uBAA9\uD45C \uB9C8\uC77C\uC2A4\uD1A4','Target milestones')}<input type="number" min="1" value={goalTargets.developmentTarget} onChange={event => setGoalTargets(current => ({ ...current, developmentTarget: Math.max(1, Number(event.target.value) || 1) }))}/></label><label>{tx('\uC644\uB8CC \uB9C8\uC77C\uC2A4\uD1A4','Completed milestones')}<input type="number" min="0" value={goalTargets.developmentDone} onChange={event => setGoalTargets(current => ({ ...current, developmentDone: Math.max(0, Number(event.target.value) || 0) }))}/></label></div></div>
+        </div></section>
+        <section className="mypage-card shortcut-settings-card"><div className="shortcut-settings-heading"><h2>{tx('\uB2E8\uCD95\uD0A4 \uC0AC\uC6A9','Keyboard shortcuts')}</h2><div className="schedule-setting-controls"><label><input type="radio" name="shortcuts-enabled" checked={shortcutsEnabled} onChange={() => setShortcutsEnabled(true)}/>{tx('\uC0AC\uC6A9\uD568','On')}</label><label><input type="radio" name="shortcuts-enabled" checked={!shortcutsEnabled} onChange={() => setShortcutsEnabled(false)}/>{tx('\uC0AC\uC6A9 \uC548 \uD568','Off')}</label></div></div><div className="shortcut-help-panel"><div className="shortcut-help-tip"><strong>TIP</strong><span>{tx('\uB2E8\uCD95\uD0A4\uB97C \uC774\uC6A9\uD558\uC5EC \uCE98\uB9B0\uB354\uB97C \uB354\uC6B1 \uD3B8\uB9AC\uD558\uAC8C \uC0AC\uC6A9\uD558\uC138\uC694.','Use shortcuts to navigate Career Control more quickly.')}</span><button type="button" className="shortcut-reset" onClick={() => setShortcutBindings(defaultShortcutBindings)}>{tx('\uAE30\uBCF8\uAC12\uC73C\uB85C \uCD08\uAE30\uD654','Reset defaults')}</button></div><div className="shortcut-groups">
+          {shortcutActionGroups.map(group=><div className="shortcut-group" key={group.title}><strong>{tx(group.title,group.title)}</strong>{group.actions.map(action=><div className="shortcut-row" key={action.id}><button type="button" className={`shortcut-key ${capturingShortcut===action.id?'capturing':''}`} onClick={()=>setCapturingShortcut(action.id)} aria-label={`${tx(action.label,action.label)} shortcut`} title={tx('눌러서 단축키 변경','Click to change shortcut')}>{capturingShortcut===action.id?tx('입력 대기 중…','Press a key…'):formatShortcut(shortcutBindings[action.id])}</button><span>{tx(action.label,action.label)}</span></div>)}</div>)}
         </div></div></section>
         <section className="mypage-card google-integrations-card"><div className="google-integration-block"><div className="mypage-card-title integration-title-row"><div><h2>{tx('\uC77C\uC815','Schedule')}</h2></div><label className="integration-url-label" htmlFor="sheet-url">Google Sheets URL</label></div>
           <form className="sheet-form" onSubmit={saveSheet}><div><input id="sheet-url" type="url" value={sheetDraft} onChange={e=>setSheetDraft(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/..." required/><button className="primary-button" type="submit">{sheetIsRegistered ? tx('시트 변경','Replace sheet') : tx('시트 등록','Register sheet')}</button></div></form>
@@ -849,51 +956,76 @@ export default function CalendarPage() {
           {memoDocumentUrl && <div className="registered-sheet"><span className="sheet-status-dot"/><div><strong>{tx('등록한 메모 문서','Registered memo document')}</strong><a href={memoDocumentUrl} target="_blank" rel="noreferrer">{memoDocumentUrl}</a></div></div>}
         </div></section>
         <section className="mypage-card category-card"><div className="mypage-card-title category-title"><div className="category-title-content"><h2>{tx('\uC77C\uC815 \uBD84\uB958 \uBC0F \uC0C9\uC0C1','Event categories and colors')}</h2><div className="category-row system-category"><span className="category-color" style={{ backgroundColor: '#D65F5F' }}/><strong>{tx('\uACF5\uD734\uC77C (\uC790\uB3D9 \uD45C\uC2DC)','Public holiday (automatic)')}</strong></div></div></div>
-          <div className="category-manager">{categories.map((item, index) => <div className="category-row" key={`${item.name}-${index}`}><input aria-label={tx('분류 이름','Category name')} value={item.name} onChange={event => updateCategory(index, { name: event.target.value })}/><input aria-label={tx(`${item.name} 색상`, `${item.name} color`)} type="color" value={item.color} onChange={event => updateCategory(index, { color: event.target.value })}/><button type="button" className="remove-sheet category-remove-button" aria-label={tx('분류 삭제','Delete category')} title={tx('삭제','Delete')} onClick={() => deleteCategory(item.name)}>X</button></div>)}
+          <div className="category-manager">{categories.map((item, index) => <div className="category-row" key={`${item.name}-${index}`}><input aria-label={tx('분류 이름','Category name')} value={tx(item.name, item.name)} onChange={event => updateCategory(index, { name: event.target.value })}/><input aria-label={`${tx(item.name, item.name)} ${tx('색상','color')}`} type="color" value={item.color} onChange={event => updateCategory(index, { color: event.target.value })}/><button type="button" className="remove-sheet category-remove-button" aria-label={tx('분류 삭제','Delete category')} title={tx('삭제','Delete')} onClick={() => deleteCategory(item.name)}>X</button></div>)}
             <form className="category-add-form" onSubmit={addCategory}><input aria-label={tx('새 분류 이름','New category name')} value={newCategoryName} onChange={event => setNewCategoryName(event.target.value)} placeholder={tx('새 분류 이름','New category name')} required/><input aria-label={tx('새 분류 색상','New category color')} type="color" value={newCategoryColor} onChange={event => setNewCategoryColor(event.target.value)}/><button className="primary-button" type="submit" aria-label={tx('분류 추가','Add category')} title={tx('분류 추가','Add category')}>+</button></form>
 
           </div>
         </section>
-       </main> : page === 'activity' ? <main className="activity-page" id="activity">
+        <div className="mypage-save-row"><button type="button" className="primary-button" onClick={() => { try { localStorage.setItem(preferenceKey, JSON.stringify({ theme, locale, device, weekStartsOn, weekStartsToday, timeFormat, displayStartTime, displayEndTime, shortcutsEnabled, shortcutBindings })); localStorage.setItem('career-control-timezone', timezone); localStorage.setItem('career-control-desktop-alerts', String(desktopAlertsEnabled)); localStorage.setItem('career-control-email-alerts', String(emailAlertsEnabled)); localStorage.setItem(categoryStorageKey, JSON.stringify(categories)); setNotice(tx('설정을 저장했어요.','Settings saved.')) } catch { setNotice(tx('설정을 저장하지 못했어요.','Could not save settings.')) } }}>{tx('저장하기','Save settings')}</button></div>
+       </main> : page === 'applications' ? <ApplicationsPage events={events} setEvents={setEvents} memos={memos} openCalendar={() => setPage('calendar')} tx={tx}/> : page === 'activity' && activityMode === 'goals' ? <GoalPaceDashboard events={events} targets={goalTargets} tx={tx} localeTag={localeTags[locale]} todayKey={todayKey}/> : page === 'activity' ? <main className="activity-page" id="activity">
         {activityMode === 'usage' && <div className="activity-date-picker">
           <div className="activity-date-toolbar"><button className="activity-date-shift" onClick={() => { const duration = Math.max(0, Math.round((dateFrom(activityDateTo).getTime() - dateFrom(activityDateFrom).getTime()) / 86400000)); const start = addDays(dateFrom(activityDateFrom), -(duration + 1)); setActivityDateFrom(localDate(start)); setActivityDateTo(localDate(addDays(start, duration))) }} aria-label={tx('\uC774\uC804 \uAE30\uAC04','Previous range')}><ChevronLeft size={17}/></button><button className="activity-date-trigger" onClick={() => { setActivityCalendarMonth(monthStart(dateFrom(activityDateFrom))); setActivityRangeStart(null); setActivityDatePickerOpen(open => !open) }} aria-expanded={activityDatePickerOpen}><CalendarDays size={16}/><span>{activityRangeLabel(activityDateFrom)} - {activityRangeLabel(activityDateTo)}</span><ChevronDown size={13}/></button><button className="activity-date-shift" onClick={() => { const duration = Math.max(0, Math.round((dateFrom(activityDateTo).getTime() - dateFrom(activityDateFrom).getTime()) / 86400000)); const start = addDays(dateFrom(activityDateFrom), duration + 1); setActivityDateFrom(localDate(start)); setActivityDateTo(localDate(addDays(start, duration))) }} aria-label={tx('\uB2E4\uC74C \uAE30\uAC04','Next range')}><ChevronRight size={17}/></button></div>
           {activityDatePickerOpen && <div className="activity-date-popover"><div className="activity-date-presets">{[['today', tx('\uC624\uB298','Today')], ['yesterday', tx('\uC5B4\uC81C','Yesterday')], ['week', tx('\uC774\uBC88 \uC8FC','This week')], ['month', tx('\uC774\uBC88 \uB2EC','This month')], ['7', tx('\uCD5C\uADFC 7\uC77C','Last 7 days')], ['14', tx('\uCD5C\uADFC 14\uC77C','Last 14 days')], ['30', tx('\uCD5C\uADFC 30\uC77C','Last 30 days')], ['90', tx('\uCD5C\uADFC 90\uC77C','Last 90 days')]].map(([value, label]) => <button type="button" key={value} onClick={() => chooseActivityPreset(value)}>{label}</button>)}</div><div className="activity-date-months">{activityCalendarMonths.map(renderActivityMonth)}</div></div>}
         </div>}
         {activityMode === 'usage' && <section className="activity-token-chart">
-          <div className="activity-token-chart-heading"><div><span>{tx('\uD1A0\uD070 \uC218 \uD569\uACC4','Total tokens')}</span><strong>0</strong></div><div className="activity-token-chart-actions">
+          <div className="activity-token-chart-heading"><div><span>{tx('\uD1A0\uD070 \uC218 \uD569\uACC4','Total tokens')}</span><strong>{demoUsageTotals.totalTokens.toLocaleString()}</strong><small className="usage-demo-caption">{tx('100일 시연용 가데이터 · 웹 3,850회 + API 10,000회 · 플랜·리필·API 합산 추정 약 150만 원','100-day demo estimate · 3,850 web requests + 10,000 API calls · about ₩1.5M total for plan, refills, and API')}</small></div><div className="activity-token-chart-actions">
             <div className="activity-chart-control"><button type="button" onClick={() => setUsageChartMenu(menu => menu === 'filter' ? null : 'filter')}>{tx('\uD544\uD130','Filter')}</button>{usageChartMenu === 'filter' && <div className="activity-chart-menu"><strong>{tx('\uCC28\uD2B8 \uD544\uD130','Chart filter')}</strong>{[['all', tx('\uC694\uCCAD \uC804\uCCB4','All requests')], ['batch', tx('\uC77C\uAD04 \uCC98\uB9AC\uB9CC','Batch only')], ['non-batch', tx('\uC77C\uAD04 \uCC98\uB9AC\uB418\uC9C0 \uC54A\uC74C','Not batch processed')]].map(([value, label]) => <button type="button" key={value} className={usageChartFilter === value ? 'selected' : ''} onClick={() => { setUsageChartFilter(value as typeof usageChartFilter); setUsageChartMenu(null) }}>{usageChartFilter === value && <span>&#10003;</span>}{label}</button>)}</div>}</div>
             <div className="activity-chart-control"><button type="button" onClick={() => setUsageChartMenu(menu => menu === 'metrics' ? null : 'metrics')}>{tx('\uC9C0\uD45C','Metrics')} <span className="activity-metric-count">{selectedTokenMetrics.length}</span></button>{usageChartMenu === 'metrics' && <div className="activity-chart-menu activity-metric-menu"><strong>{tx('\uC9C0\uD45C','Metrics')}</strong>{tokenMetricDefinitions.map(metric => <label key={metric.key}><input type="checkbox" checked={selectedTokenMetrics.includes(metric.key)} onChange={() => setSelectedTokenMetrics(current => current.includes(metric.key) ? current.filter(key => key !== metric.key) : [...current, metric.key])}/><i style={{backgroundColor:metric.color}}/>{metric.label}</label>)}</div>}</div>
             <label className="activity-grouping-select">{tx('\uADF8\uB8F9\uD654 \uAE30\uC900','Group by')}<select value={usageGrouping} onChange={event => setUsageGrouping(event.target.value)}>{[['none', tx('\uC5C6\uC74C','None')], ['source', tx('API \uC18C\uC2A4','API source')], ['key', tx('API \uD0A4','API key')], ['batch', tx('\uC77C\uAD04 \uCC98\uB9AC','Batch processing')], ['project', tx('\uD504\uB85C\uC81D\uD2B8','Project')], ['user', tx('\uC0AC\uC6A9\uC790','User')], ['model', tx('\uBAA8\uB378','Model')], ['tier', tx('\uCC98\uB9AC \uB4F1\uAE09','Processing tier')]].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label>
             <div className="activity-chart-type-switch">{[['line', tx('\uAF2C\uC740\uC120\uD615','Line')], ['bar', tx('\uB9C9\uB300\uCC28\uD2B8','Bar')], ['gantt', tx('\uAC04\uD2B8\uCC28\uD2B8','Gantt')]].map(([type,label]) => <button type="button" key={type} className={usageChartType === type ? 'selected' : ''} aria-pressed={usageChartType === type} onClick={() => setUsageChartType(type as typeof usageChartType)}>{label}</button>)}</div>
           </div></div>
-          <div className="activity-token-chart-plot"><div className="activity-token-y-axis">{[4,3,2,1,0].map(value => <span key={value}>{value}</span>)}</div><svg viewBox="0 0 1000 200" preserveAspectRatio="none" role="img" aria-label={tx('\uC120\uD0DD\uD55C \uAE30\uAC04\uC758 \uD1A0\uD070 \uC0AC\uC6A9\uB7C9','Token usage for the selected period')}><line x1="0" y1="25" x2="1000" y2="25"/><line x1="0" y1="67.5" x2="1000" y2="67.5"/><line x1="0" y1="110" x2="1000" y2="110"/><line x1="0" y1="152.5" x2="1000" y2="152.5"/><line x1="0" y1="195" x2="1000" y2="195" className="activity-token-zero-line"/>{usageChartType === 'line' && selectedTokenMetrics.map(key => <polyline key={key} points="0,195 1000,195" className="activity-token-series" style={{stroke:tokenMetricDefinitions.find(metric => metric.key === key)?.color}}/>)}{usageChartType === 'bar' && Array.from({length:14}, (_, index) => <rect key={index} x={30 + index * 70} y="192" width="22" height="3" rx="2" fill={tokenMetricDefinitions[index % tokenMetricDefinitions.length].color}/>)}{usageChartType === 'gantt' && selectedTokenMetrics.map((key, index) => <g key={key}><line x1="0" y1={20 + index * 24} x2="1000" y2={20 + index * 24}/><rect x="100" y={16 + index * 24} width="3" height="8" rx="2" fill={tokenMetricDefinitions.find(metric => metric.key === key)?.color}/></g>)}</svg></div>
+          <div className="activity-token-chart-plot"><div className="activity-token-y-axis">{[4,3,2,1,0].map(value => <span key={value}>{value}</span>)}</div><svg viewBox="0 0 1000 200" preserveAspectRatio="none" role="img" aria-label={tx('\uC120\uD0DD\uD55C \uAE30\uAC04\uC758 \uD1A0\uD070 \uC0AC\uC6A9\uB7C9','Token usage for the selected period')}><line x1="0" y1="25" x2="1000" y2="25"/><line x1="0" y1="67.5" x2="1000" y2="67.5"/><line x1="0" y1="110" x2="1000" y2="110"/><line x1="0" y1="152.5" x2="1000" y2="152.5"/><line x1="0" y1="195" x2="1000" y2="195" className="activity-token-zero-line"/>{usageChartType === 'line' && selectedTokenMetrics.map(key => <polyline key={key} points={demoDailyUsage.filter((_, index) => index % 4 === 0).map((item, index, rows) => `${Math.round(index * 1000 / (rows.length - 1))},${195 - Math.round(item.tokens / 1500000 * 160)}`).join(" ")} className="activity-token-series" style={{stroke:tokenMetricDefinitions.find(metric => metric.key === key)?.color}}/>)}{usageChartType === 'bar' && Array.from({length:14}, (_, index) => <rect key={index} x={30 + index * 70} y="192" width="22" height="3" rx="2" fill={tokenMetricDefinitions[index % tokenMetricDefinitions.length].color}/>)}{usageChartType === 'gantt' && selectedTokenMetrics.map((key, index) => <g key={key}><line x1="0" y1={20 + index * 24} x2="1000" y2={20 + index * 24}/><rect x="100" y={16 + index * 24} width="3" height="8" rx="2" fill={tokenMetricDefinitions.find(metric => metric.key === key)?.color}/></g>)}</svg></div>
           <div className="activity-token-x-axis"><span>{activityChartDateLabel(0)}</span><span>{activityChartDateLabel(.5)}</span><span>{activityChartDateLabel(1)}</span></div>
           <div className="activity-token-legend">{tokenMetricDefinitions.filter(metric => selectedTokenMetrics.includes(metric.key)).map(metric => <span key={metric.key}><i style={{backgroundColor:metric.color}}/>{metric.label}</span>)}</div>
         </section>}
         {activityMode === 'usage' && <section className="activity-usage-details" aria-label={tx('\uC0AC\uC6A9\uB7C9 \uC138\uBD80 \uC815\uBCF4','Usage details')}>
           <div className="usage-detail-row usage-detail-header"><span>{tx('\uC18C\uC2A4 / \uAE30\uB2A5','Source / feature')}</span><span>{tx('\uCD94\uC774','Trend')}</span><span>{tx('\uC694\uCCAD','Requests')}</span><span>{tx('\uC785\uB825 \uD1A0\uD070','Input tokens')}</span><span>{tx('\uCD9C\uB825 \uD1A0\uD070','Output tokens')}</span><span>{tx('\uD1A0\uD070 \uC218 \uD569\uACC4','Total tokens')}</span><span>{tx('\uAE30\uD0C0 \uC0AC\uC6A9\uB7C9','Other usage')}</span></div>
           {usageDetailGroups.map(group => <div className="usage-detail-group" key={group.key}>
-            <button className="usage-detail-row usage-detail-group-heading" onClick={() => setUsageGroupOpen(current => ({ ...current, [group.key]: !current[group.key] }))} aria-expanded={usageGroupOpen[group.key]}><span><ChevronDown size={13} className={usageGroupOpen[group.key] ? '' : 'collapsed'}/>{group.title}</span><i className="usage-detail-sparkline"/><strong>0</strong><strong>0</strong><strong>0</strong><strong>0</strong><strong>{tx('\uC138\uBD80 \uB0B4\uC5ED \uBCF4\uAE30','View details')}</strong></button>
+            <button className="usage-detail-row usage-detail-group-heading" onClick={() => setUsageGroupOpen(current => ({ ...current, [group.key]: !current[group.key] }))} aria-expanded={usageGroupOpen[group.key]}><span><ChevronDown size={13} className={usageGroupOpen[group.key] ? '' : 'collapsed'}/>{group.title}</span><i className="usage-detail-sparkline"/><strong>{group.key === "agent" ? "3,850" : "10,000"}</strong><strong>{group.key === "agent" ? "40,000,000" : "46,000,000"}</strong><strong>{group.key === "agent" ? "13,000,000" : "16,000,000"}</strong><strong>{group.key === "agent" ? "53,000,000" : "62,000,000"}</strong><strong>{tx('\uC138\uBD80 \uB0B4\uC5ED \uBCF4\uAE30','View details')}</strong></button>
             {usageGroupOpen[group.key] && group.rows.map(([key, name, requests, input, output, total, other]) => <div className="usage-detail-row usage-detail-item" key={`${group.key}-${key}`}><span>{name}</span><i className="usage-detail-sparkline"/><span>{requests}</span><span>{input}</span><span>{output}</span><span>{total}</span><span>{other}</span></div>)}
           </div>)}
-          <div className="usage-detail-row usage-detail-total"><strong>{tx('\uC18C\uC2A4 \uC804\uCCB4 \uD569\uACC4','Total')}</strong><i className="usage-detail-sparkline"/><strong>0</strong><strong>0</strong><strong>0</strong><strong>0</strong><strong>{tx('\uC138\uBD80 \uB0B4\uC5ED \uBCF4\uAE30','View details')}</strong></div>
+          <div className="usage-detail-row usage-detail-total"><strong>{tx('\uC18C\uC2A4 \uC804\uCCB4 \uD569\uACC4','Total')}</strong><i className="usage-detail-sparkline"/><strong>13,850</strong><strong>86,000,000</strong><strong>29,000,000</strong><strong>115,000,000</strong><strong>{tx('\uC138\uBD80 \uB0B4\uC5ED \uBCF4\uAE30','View details')}</strong></div>
         </section>}
         {activityFilterControls && <div className="activity-heading">{activityFilterControls}</div>}
         {activityMode === 'usage' ? null : <>
           {activityMode === 'company' ? <>
             <div className="activity-summary"><section className="activity-metric"><span>{tx('지원 일정','Applications')}</span><strong>{supportEvents.length}<small>{tx('건','events')}</small></strong></section><section className="activity-metric"><span>{tx('전형 단계 평균 소요','Average stage lead time')}</span><strong>{averageLeadTime === null ? '—' : averageLeadTime}<small>{averageLeadTime === null ? '' : tx('일','days')}</small></strong></section><section className="activity-metric"><span>{tx('전형 합격률','Stage pass rate')}</span><strong>{outcomeRate === null ? '—' : `${outcomeRate}%`}</strong></section></div>
             <div className="activity-analysis-grid"><section className="activity-chart"><h2>{tx('주차별 지원 추이','Weekly application trend')}</h2><div className="weekly-bars">{weeklySupportTotals.map((count, index) => <div className="weekly-bar-column" key={index}><span>{count}</span><i style={{height:`${Math.max(8, count / Math.max(1, ...weeklySupportTotals) * 140)}px`}}/><small>{tx('주','W')}{index + 1}</small></div>)}</div></section>
-              <section className="activity-detail-card"><h2>{tx('전형 단계별 평균 소요 기간','Average time between stages')}</h2>{leadTimes.map(item => <div className="activity-detail-row" key={item.stage}><span>{tx(item.stage, item.stage === '서류 마감' ? 'Application deadline' : item.stage === '인적성' ? 'Aptitude test' : item.stage === '면접' ? 'Interview' : 'Final result')}</span><strong>{item.days === null ? '—' : `${item.days}${tx('일','d')}`}</strong></div>)}</section>
-              <section className="activity-detail-card"><h2>{tx('동일하거나 유사한 공고 일정 예측','Similar posting timeline estimate')}</h2><p>{activityPosting ? `${tx('회사','Company')}: ${activityCompany || tx('선택한 회사','Selected company')} / ${tx('공고','Posting')}: ${activityPosting}` : tx('공고를 선택하면 예상 일정을 계산합니다.','Select a posting to estimate its timeline.')}</p><strong>{predictedNextStage && estimatedNextDate ? `${tx(predictedNextStage, predictedNextStage === '서류 마감' ? 'Application deadline' : predictedNextStage === '인적성' ? 'Aptitude test' : predictedNextStage === '면접' ? 'Interview' : predictedNextStage === '최종 발표' ? 'Final result' : 'Applied')} / ${tx('예정일','Estimated date')}: ${estimatedNextDate}` : tx('전형 일정 데이터가 더 필요합니다.','More stage history is needed for an estimate.')}</strong><small>{tx('비교 가능한 이전의 동일하거나 유사한 공고','Comparable previous postings')}: {similarPostingEvents.length}{tx('건','')}</small></section>
-              <section className="activity-detail-card"><h2>{tx('직무 및 회사별 결과','Outcomes by role and company')}</h2><p>{tx('직무','Role')}: {activityRole || tx('전체 직무','All roles')} / {tx('회사','Company')}: {activityCompany || tx('전체 회사','All companies')}</p><strong>{outcomeRate === null ? tx('완료된 결과 데이터가 없습니다.','No completed outcomes recorded.') : `${acceptedOutcomes}/${completedOutcomes.length} (${outcomeRate}%)`}</strong>{stageOutcomeRows.length ? stageOutcomeRows.map(item => <div className="activity-detail-row" key={item.stage}><span>{tx(item.stage, item.stage === '서류 마감' ? 'Application deadline' : item.stage === '인적성' ? 'Aptitude test' : item.stage === '면접' ? 'Interview' : item.stage === '최종 발표' ? 'Final result' : 'Applied')}</span><strong>{item.rate}% <small>({item.passed}/{item.total})</small></strong></div>) : <small>{tx('전형 단계별 결과를 일정에 기록하면 합격률이 표시됩니다.','Record stage outcomes in events to see pass rates.')}</small>}</section></div>
-          </> : <>
+              <section className="activity-detail-card"><h2>{tx('전형 단계별 평균 소요 기간','Average time between stages')}</h2>{leadTimes.map(item => <div className="activity-detail-row" key={item.stage}><span>{tx(item.stage, stageEnglishLabel(item.stage))}</span><strong>{item.days === null ? '—' : `${item.days}${tx('일','d')}`}</strong></div>)}</section>
+              <section className="activity-detail-card"><h2>{tx('동일하거나 유사한 공고 일정 예측','Similar posting timeline estimate')}</h2><p>{activityPosting ? `${tx('회사','Company')}: ${activityCompany || tx('선택한 회사','Selected company')} / ${tx('공고','Posting')}: ${activityPosting}` : tx('공고를 선택하면 예상 일정을 계산합니다.','Select a posting to estimate its timeline.')}</p><strong>{predictedNextStage && estimatedNextDate ? `${tx(predictedNextStage, stageEnglishLabel(predictedNextStage))} / ${tx('예정일','Estimated date')}: ${estimatedNextDate}` : tx('전형 일정 데이터가 더 필요합니다.','More stage history is needed for an estimate.')}</strong><small>{tx('비교 가능한 이전의 동일하거나 유사한 공고','Comparable previous postings')}: {similarPostingEvents.length}{tx('건','')}</small></section>
+              <section className="activity-detail-card"><h2>{tx('직무 및 회사별 결과','Outcomes by role and company')}</h2><p>{tx('직무','Role')}: {activityRole || tx('전체 직무','All roles')} / {tx('회사','Company')}: {activityCompany || tx('전체 회사','All companies')}</p><strong>{outcomeRate === null ? tx('완료된 결과 데이터가 없습니다.','No completed outcomes recorded.') : `${acceptedOutcomes}/${completedOutcomes.length} (${outcomeRate}%)`}</strong>{stageOutcomeRows.length ? stageOutcomeRows.map(item => <div className="activity-detail-row" key={item.stage}><span>{tx(item.stage, stageEnglishLabel(item.stage))}</span><strong>{item.rate}% <small>({item.passed}/{item.total})</small></strong></div>) : <small>{tx('전형 단계별 결과를 일정에 기록하면 합격률이 표시됩니다.','Record stage outcomes in events to see pass rates.')}</small>}</section></div>
+
+            <div className="activity-analysis-grid">
+              <section className="activity-detail-card activity-funnel-card">
+                <h2>{tx('누적 지원 전형 합격률','Cumulative application funnel')}</h2>
+                <p>{tx('지원 제출 순서 기준으로 100일 동안의 전형 통계를 집계합니다.','Stage results grouped by application order across the 100-day period.')}</p>
+                <div className="activity-funnel-overview">
+                  <div><span>{tx('누적 지원','Applications')}</span><strong>{funnelApplications.length}{tx('건','')}</strong></div>
+                  <div><span>{tx('최종 합격','Final offers')}</span><strong>{selectedFunnelRow?.secondInterviewPassed ?? 0}{tx('건','')}</strong></div>
+                  <div><span>{tx('지원 대비 최종 합격률','Offer rate')}</span><strong>{selectedFunnelRow?.count ? `${(selectedFunnelRow.secondInterviewPassed / selectedFunnelRow.count * 100).toFixed(1)}%` : '0.0%'}</strong></div>
+                </div>
+                <div className="activity-funnel-cohorts" role="group" aria-label={tx('누적 지원 구간 선택','Select application milestone')}>
+                  {applicationFunnelRows.map(row => <button key={row.count} type="button" className={selectedFunnelRow?.count === row.count ? 'selected' : ''} aria-pressed={selectedFunnelRow?.count === row.count} onClick={() => setSelectedFunnelCount(row.count)}>
+                    <strong>{row.count}{tx('건','')}</strong><span>{row.count === 50 ? tx('초반기','Starting') : row.count === 100 ? tx('적응기','Adapting') : row.count === 200 ? tx('성장기','Growing') : tx('숙련기','Experienced')}</span>
+                  </button>)}
+                </div>
+                {selectedFunnelRow ? <div className="activity-funnel-visual" aria-label={tx('선택한 지원 구간의 전형별 합격 인원','Stage pass counts for selected milestone')}>
+                  {selectedFunnelStages.map((stage, index) => <div className="activity-funnel-stage" key={stage.key}>
+                    <div className="activity-funnel-stage-heading"><span>{stage.label}</span><strong>{stage.count}{tx('명','')}</strong></div>
+                    <div className="activity-funnel-track"><span className={`activity-funnel-fill stage-${index}`} style={{ width: `${Math.max(stage.count ? 2 : 0, stage.count / selectedFunnelRow.count * 100)}%` }}/></div>
+                    <div className="activity-funnel-stage-meta"><span>{index === 0 ? tx('지원 기준','Application baseline') : `${formatFunnelRate(stage.passed, stage.attempts)} ${tx('단계 통과','stage pass rate')}`}</span><span>{(stage.count / selectedFunnelRow.count * 100).toFixed(1)}% {tx('지원 대비','of applications')}</span></div>
+                  </div>)}
+                  <div className="activity-funnel-callout"><strong>{selectedFunnelRow.count}{tx('건 지원 중',' applications')}</strong><span>{selectedFunnelRow.secondInterviewPassed}{tx('명이 2차 면접까지 통과했습니다.',' reached and passed the final interview.')}</span></div>
+                </div> : <p className="activity-funnel-empty">{tx('지원 단계 결과 데이터가 없습니다.','No application funnel data is available.')}</p>}
+              </section>
+            </div></> : <>
             <div className="activity-summary"><section className="activity-metric"><span>{activityDateScope === 'day' ? tx('선택한 날짜 일정','Events on selected date') : tx('선택 기간 일정','Events in selected period')}</span><strong>{activityEvents.length}<small>{tx('건','events')}</small></strong></section><section className="activity-metric"><span>{tx('가장 바쁜 분류','Busiest category')}</span><strong>{[...categories].sort((a, b) => activityEvents.filter(event => event.category === b.name).length - activityEvents.filter(event => event.category === a.name).length)[0]?.name ?? tx('없음','None')}</strong></section><section className="activity-metric"><span>{tx('집중 일정','High-load events')}</span><strong>{stageLoadTotal}<small>{tx('건','events')}</small></strong></section></div>
             <div className="activity-analysis-grid"><section className="activity-chart"><h2>{activityGranularity === 'year' ? tx('\uC5F0\uB3C4\uBCC4 \uC9C0\uC6D0 \uAC74\uC218 \uCD94\uC774','Applications by year') : activityGranularity === 'month' ? tx('\uC6D4\uBCC4 \uC9C0\uC6D0 \uAC74\uC218 \uCD94\uC774','Applications by month') : tx('\uC77C\uBCC4 \uC9C0\uC6D0 \uAC74\uC218 \uCD94\uC774','Applications by day')}</h2><div className="weekly-bars support-trend-bars">{supportTrend.map((item, index) => <div className="weekly-bar-column" key={`${item.label}-${index}`}><span>{item.count}</span><i style={{height:`${Math.max(8, item.count / Math.max(1, ...supportTrend.map(value => value.count)) * 140)}px`}}/><small>{item.label}</small></div>)}</div></section>
-              <section className="activity-detail-card activity-load-card"><div className="activity-load-heading"><h2>{tx('\uB9C8\uAC10\u00B7\uC804\uD615 \uC9D1\uC911\uB3C4','Deadline and interview load')}</h2><strong>{stageLoadTotal}<small>{tx('\uAC74','events')}</small></strong></div>{stageLoadTotal > 0 ? <><div className="activity-load-stacked" role="img" aria-label={tx('\uB9C8\uAC10\uACFC \uC804\uD615 \uC77C\uC815 \uBE44\uC728','Deadline and interview event mix')}>{stageLoad.map(item => item.count > 0 && <span key={item.name} style={{width:`${item.count / stageLoadTotal * 100}%`,backgroundColor:item.color}}/>)}</div><div className="activity-load-breakdown">{stageLoad.map(item => <div className="activity-load-breakdown-row" key={item.name}><span><i style={{backgroundColor:item.color}}/>{item.name}</span><strong>{item.count}<small>{Math.round(item.count / stageLoadTotal * 100)}%</small></strong><div><i style={{width:`${item.count / stageLoadTotal * 100}%`,backgroundColor:item.color}}/></div></div>)}</div><div className="activity-load-insights"><div><small>{tx('\uAC00\uC7A5 \uC77C\uC815\uC774 \uBAB0\uB9B0 \uB0A0','Busiest day')}</small><strong>{peakStageLoadDay ? `${new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR',{year:'numeric',month:'short',day:'numeric'}).format(dateFrom(peakStageLoadDay[0]))} ? ${peakStageLoadDay[1]}${tx('\uAC74',' events')}` : '?'}</strong></div><div><small>{tx('\uD558\uB8E8 2\uAC74 \uC774\uC0C1 \uC9D1\uC911\uC77C','Days with 2+ events')}</small><strong>{multiStageLoadDays}{tx('\uC77C',' days')}</strong></div><div><small>{tx('\uAC00\uC7A5 \uB9CE\uC740 \uC804\uD615','Most frequent stage')}</small><strong>{busiestStage?.count ? busiestStage.name : '?'}</strong></div></div></> : <p className="activity-load-empty">{tx('\uC120\uD0DD\uD55C \uAE30\uAC04\uC5D0 \uB9C8\uAC10\u00B7\uC778\uC801\uC131\u00B7\uBA74\uC811 \uC77C\uC815\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.','No deadline, aptitude test, or interview events in this period.')}</p>}</section>
-              <section className="activity-detail-card activity-category-card"><h2>{tx('\uBC94\uB840\uBCC4 \uC77C\uC815 \uD1B5\uACC4','Events by category')}</h2><div className="category-stat-layout"><div className="category-stat-list">{categories.map(item => { const count = activityEvents.filter(event => event.category === item.name).length; const selected = selectedActivityCategory === item.name; return <button type="button" className={`activity-load-row category-stat-select ${selected ? 'selected' : ''}`} key={item.name} aria-pressed={selected} onClick={() => setSelectedActivityCategory(selected ? null : item.name)}><span><i style={{backgroundColor:item.color}}/>{item.name}</span><strong>{count}<small>{activityEvents.length ? `${Math.round(count / activityEvents.length * 100)}%` : '0%'}</small></strong></button>})}</div><div className="category-stat-chart" role="group" aria-label={tx('\uBC94\uB840\uBCC4 \uC77C\uC815 \uAC74\uC218 \uADF8\uB798\uD504','Event counts by category chart')}>{categories.map(item => { const count = activityEvents.filter(event => event.category === item.name).length; const maximum = Math.max(1, ...categories.map(category => activityEvents.filter(event => event.category === category.name).length)); const selected = selectedActivityCategory === item.name; return <button type="button" className={`category-stat-bar-column ${selected ? 'selected' : ''}`} key={item.name} aria-label={`${item.name}: ${count}`} aria-pressed={selected} onClick={() => setSelectedActivityCategory(selected ? null : item.name)}><strong>{count}</strong><span><i style={{height:`${Math.max(4, count / maximum * 100)}%`,backgroundColor:item.color}}/></span><small>{item.name}</small></button>})}</div></div></section><section className="activity-detail-card activity-category-detail-card"><h2>{tx('\uBC94\uB840\uBCC4 \uC77C\uC815 \uC0C1\uC138','Category event details')}</h2>{selectedCategoryInfo ? <><div className="category-detail-selected"><i style={{backgroundColor:selectedCategoryInfo.color}}/>{selectedCategoryInfo.name}<strong>{selectedCategoryEvents.length}{tx('\uAC74',' events')}</strong><button type="button" onClick={() => setSelectedActivityCategory(null)}>{tx('\uC120\uD0DD \uD574\uC81C','Clear')}</button></div>{selectedCategoryEvents.length ? <div className="category-detail-events category-detail-selected-events">{selectedCategoryEvents.map(event => <article key={event.id}><time>{new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR',{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(event.start))}</time><strong>{event.title}</strong>{event.company && <small>{event.company}</small>}</article>)}</div> : <p className="category-detail-empty">{tx('\uC120\uD0DD\uD55C \uAE30\uAC04\uC5D0 \uD574\uB2F9 \uBC94\uB840 \uC77C\uC815\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.','No events in this category for the selected period.')}</p>}</> : <p className="category-detail-empty">{tx('\uBC94\uB840\uBCC4 \uC77C\uC815 \uD1B5\uACC4\uC5D0\uC11C \uBC94\uB840\uB97C \uC120\uD0DD\uD558\uBA74 \uC0C1\uC138 \uC77C\uC815\uC774 \uD45C\uC2DC\uB429\uB2C8\uB2E4.','Select a category in the statistics to view its events.')}</p>}</section></div>
+              <section className="activity-detail-card activity-load-card"><div className="activity-load-heading"><h2>{tx('\uB9C8\uAC10\u00B7\uC804\uD615 \uC9D1\uC911\uB3C4','Deadline and interview load')}</h2><strong>{stageLoadTotal}<small>{tx('\uAC74','events')}</small></strong></div>{stageLoadTotal > 0 ? <><div className="activity-load-stacked" role="img" aria-label={tx('\uB9C8\uAC10\uACFC \uC804\uD615 \uC77C\uC815 \uBE44\uC728','Deadline and interview event mix')}>{stageLoad.map(item => item.count > 0 && <span key={item.name} style={{width:`${item.count / stageLoadTotal * 100}%`,backgroundColor:item.color}}/>)}</div><div className="activity-load-breakdown">{stageLoad.map(item => <div className="activity-load-breakdown-row" key={item.name}><span><i style={{backgroundColor:item.color}}/>{tx(item.name, item.name)}</span><strong>{item.count}<small>{Math.round(item.count / stageLoadTotal * 100)}%</small></strong><div><i style={{width:`${item.count / stageLoadTotal * 100}%`,backgroundColor:item.color}}/></div></div>)}</div><div className="activity-load-insights"><div><small>{tx('\uAC00\uC7A5 \uC77C\uC815\uC774 \uBAB0\uB9B0 \uB0A0','Busiest day')}</small><strong>{peakStageLoadDay ? `${new Intl.DateTimeFormat(localeTags[locale],{year:'numeric',month:'short',day:'numeric'}).format(dateFrom(peakStageLoadDay[0]))} ? ${peakStageLoadDay[1]}${tx('\uAC74',' events')}` : '?'}</strong></div><div><small>{tx('\uD558\uB8E8 2\uAC74 \uC774\uC0C1 \uC9D1\uC911\uC77C','Days with 2+ events')}</small><strong>{multiStageLoadDays}{tx('\uC77C',' days')}</strong></div><div><small>{tx('\uAC00\uC7A5 \uB9CE\uC740 \uC804\uD615','Most frequent stage')}</small><strong>{busiestStage?.count ? busiestStage.name : '?'}</strong></div></div></> : <p className="activity-load-empty">{tx('\uC120\uD0DD\uD55C \uAE30\uAC04\uC5D0 \uB9C8\uAC10\u00B7\uC778\uC801\uC131\u00B7\uBA74\uC811 \uC77C\uC815\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.','No deadline, aptitude test, or interview events in this period.')}</p>}</section>
+              <section className="activity-detail-card activity-category-card"><h2>{tx('\uBC94\uB840\uBCC4 \uC77C\uC815 \uD1B5\uACC4','Events by category')}</h2><div className="category-stat-layout"><div className="category-stat-list">{categories.map(item => { const count = activityEvents.filter(event => event.category === item.name).length; const selected = selectedActivityCategory === item.name; return <button type="button" className={`activity-load-row category-stat-select ${selected ? 'selected' : ''}`} key={item.name} aria-pressed={selected} onClick={() => setSelectedActivityCategory(selected ? null : item.name)}><span><i style={{backgroundColor:item.color}}/>{tx(item.name, item.name)}</span><strong>{count}<small>{activityEvents.length ? `${Math.round(count / activityEvents.length * 100)}%` : '0%'}</small></strong></button>})}</div><div className="category-stat-chart" role="group" aria-label={tx('\uBC94\uB840\uBCC4 \uC77C\uC815 \uAC74\uC218 \uADF8\uB798\uD504','Event counts by category chart')}>{categories.map(item => { const count = activityEvents.filter(event => event.category === item.name).length; const maximum = Math.max(1, ...categories.map(category => activityEvents.filter(event => event.category === category.name).length)); const selected = selectedActivityCategory === item.name; return <button type="button" className={`category-stat-bar-column ${selected ? 'selected' : ''}`} key={item.name} aria-label={`${item.name}: ${count}`} aria-pressed={selected} onClick={() => setSelectedActivityCategory(selected ? null : item.name)}><strong>{count}</strong><span><i style={{height:`${Math.max(4, count / maximum * 100)}%`,backgroundColor:item.color}}/></span><small>{tx(item.name, item.name)}</small></button>})}</div></div></section><section className="activity-detail-card activity-category-detail-card"><h2>{tx('\uBC94\uB840\uBCC4 \uC77C\uC815 \uC0C1\uC138','Category event details')}</h2>{selectedCategoryInfo ? <><div className="category-detail-selected"><i style={{backgroundColor:selectedCategoryInfo.color}}/>{tx(selectedCategoryInfo.name, selectedCategoryInfo.name)}<strong>{selectedCategoryEvents.length}{tx('\uAC74',' events')}</strong><button type="button" onClick={() => setSelectedActivityCategory(null)}>{tx('\uC120\uD0DD \uD574\uC81C','Clear')}</button></div>{selectedCategoryEvents.length ? <div className="category-detail-events category-detail-selected-events">{selectedCategoryEvents.map(event => <article key={event.id}><time>{new Intl.DateTimeFormat(localeTags[locale],{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(event.start))}</time><strong>{localizeSeedTitle(event)}</strong>{event.company && <small>{event.company}</small>}</article>)}</div> : <p className="category-detail-empty">{tx('\uC120\uD0DD\uD55C \uAE30\uAC04\uC5D0 \uD574\uB2F9 \uBC94\uB840 \uC77C\uC815\uC774 \uC5C6\uC2B5\uB2C8\uB2E4.','No events in this category for the selected period.')}</p>}</> : <p className="category-detail-empty">{tx('\uBC94\uB840\uBCC4 \uC77C\uC815 \uD1B5\uACC4\uC5D0\uC11C \uBC94\uB840\uB97C \uC120\uD0DD\uD558\uBA74 \uC0C1\uC138 \uC77C\uC815\uC774 \uD45C\uC2DC\uB429\uB2C8\uB2E4.','Select a category in the statistics to view its events.')}</p>}</section></div>
           </>}
         </>}
-       </main> : page === 'gpt' ? <GPTPage locale={locale}/> : page === 'notes' ? <main className="memo-page" id="notes">
+       </main> : page === 'gpt' ? <GPTPage locale={locale} events={events}/> : page === 'notes' ? <main className="memo-page" id="notes">
         {!memoDocumentUrl && <div className="memo-page-heading"><span className="memo-doc-required"><AlertTriangle size={14}/>{tx('Google Docs \uC5F0\uACB0 \uD544\uC694','Connect Google Docs')}</span></div>}
         <div className="memo-layout">
           <div className="memo-compose-column">
@@ -905,12 +1037,12 @@ export default function CalendarPage() {
               <div className="memo-editor-actions"><small>{memoContent.length} / 4000</small>{editingMemoId && <button type="button" className="memo-delete-button" onClick={() => void deleteMemo(editingMemoId)} aria-label={tx('메모 삭제','Delete memo')} title={tx('메모 삭제','Delete memo')}><Trash2 size={17}/></button>}{editingMemoId && <button type="button" className="outline-button" onClick={() => { setEditingMemoId(null); setMemoTitle(''); setMemoContent('') }}>{tx('취소','Cancel')}</button>}<button className="primary-button" type="submit" disabled={!memoDocumentUrl}>{editingMemoId ? tx('수정 저장','Save changes') : tx('메모 추가','Add memo')}</button></div>
             </form>
             <section className="memo-mini-calendar">
-              <div className="memo-mini-heading"><h2>{new Intl.DateTimeFormat(en ? 'en-US' : 'ko-KR',{year:'numeric',month:'long'}).format(memoMonth)}</h2><div><button className="icon-button" onClick={() => setMemoMonth(new Date(memoMonth.getFullYear(),memoMonth.getMonth()-1,1))} aria-label={tx('이전 달','Previous month')}><ChevronLeft size={16}/></button><button className="icon-button" onClick={() => setMemoMonth(new Date(memoMonth.getFullYear(),memoMonth.getMonth()+1,1))} aria-label={tx('다음 달','Next month')}><ChevronRight size={16}/></button></div></div>
-              <div className="memo-mini-grid">{(en ? ['S','M','T','W','T','F','S'] : ['일','월','화','수','목','금','토']).map((day,index)=><span className={index===0?'sunday':index===6?'saturday':''} key={`${day}-${index}`}>{day}</span>)}{Array.from({length:Math.ceil((new Date(memoMonth.getFullYear(),memoMonth.getMonth(),1).getDay()+new Date(memoMonth.getFullYear(),memoMonth.getMonth()+1,0).getDate())/7)*7},(_,index)=>{const offset=new Date(memoMonth.getFullYear(),memoMonth.getMonth(),1).getDay();const day=index-offset+1;const inMonth=day>0&&day<=new Date(memoMonth.getFullYear(),memoMonth.getMonth()+1,0).getDate();const date=inMonth?new Date(memoMonth.getFullYear(),memoMonth.getMonth(),day):null;const selectedDate=memoScheduledAt.slice(0,10);const dateKey=date?localDate(date):'';const hasMemo=memos.some(item=>item.scheduledAt.slice(0,10)===dateKey);return <button type="button" key={index} disabled={!inMonth} className={`${dateKey===selectedDate?'selected':''} ${hasMemo?'has-memo':''} ${index%7===0?'sunday':''} ${index%7===6?'saturday':''}`} onClick={()=>{if(!date)return;const current=new Date(memoScheduledAt);const selected=new Date(date.getFullYear(),date.getMonth(),date.getDate(),current.getHours(),current.getMinutes());setMemoScheduledAt(`${localDate(selected)}T${pad(selected.getHours())}:${pad(selected.getMinutes())}`)}}>{inMonth?day:''}</button>})}</div>
+              <div className="memo-mini-heading"><h2>{new Intl.DateTimeFormat(localeTags[locale],{year:'numeric',month:'long'}).format(memoMonth)}</h2><div><button className="icon-button" onClick={() => setMemoMonth(new Date(memoMonth.getFullYear(),memoMonth.getMonth()-1,1))} aria-label={tx('이전 달','Previous month')}><ChevronLeft size={16}/></button><button className="icon-button" onClick={() => setMemoMonth(new Date(memoMonth.getFullYear(),memoMonth.getMonth()+1,1))} aria-label={tx('다음 달','Next month')}><ChevronRight size={16}/></button></div></div>
+              <div className="memo-mini-grid">{weekdayNamesFor(locale, 'narrow').map((day,index)=><span className={index===0?'sunday':index===6?'saturday':''} key={`${day}-${index}`}>{day}</span>)}{Array.from({length:Math.ceil((new Date(memoMonth.getFullYear(),memoMonth.getMonth(),1).getDay()+new Date(memoMonth.getFullYear(),memoMonth.getMonth()+1,0).getDate())/7)*7},(_,index)=>{const offset=new Date(memoMonth.getFullYear(),memoMonth.getMonth(),1).getDay();const day=index-offset+1;const inMonth=day>0&&day<=new Date(memoMonth.getFullYear(),memoMonth.getMonth()+1,0).getDate();const date=inMonth?new Date(memoMonth.getFullYear(),memoMonth.getMonth(),day):null;const selectedDate=memoScheduledAt.slice(0,10);const dateKey=date?localDate(date):'';const hasMemo=memos.some(item=>item.scheduledAt.slice(0,10)===dateKey);return <button type="button" key={index} disabled={!inMonth} className={`${dateKey===selectedDate?'selected':''} ${hasMemo?'has-memo':''} ${index%7===0?'sunday':''} ${index%7===6?'saturday':''}`} onClick={()=>{if(!date)return;const current=new Date(memoScheduledAt);const selected=new Date(date.getFullYear(),date.getMonth(),date.getDate(),current.getHours(),current.getMinutes());setMemoScheduledAt(`${localDate(selected)}T${pad(selected.getHours())}:${pad(selected.getMinutes())}`)}}>{inMonth?day:''}</button>})}</div>
             </section>
           </div>
-          <section className="memo-list-card"><div className="memo-list-heading"><h2>{tx('메모','Notes')} <span>{memos.length}{tx('개','')}</span></h2><span>{tx('일정일 순','By scheduled date')}</span></div>
-            {memos.length===0?<p className="memo-empty">{tx('저장된 메모가 없습니다.','No saved memos.')}</p>:<div className="memo-list">{[...memos].sort((a,b)=>a.scheduledAt.localeCompare(b.scheduledAt)).map(item=><article className="memo-list-item" key={item.id}><div className="memo-list-item-main"><time>{new Intl.DateTimeFormat(en?'en-US':'ko-KR',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(item.scheduledAt))}</time><h3>{item.title}</h3><p>{item.content}</p><small>{tx('작성(편집)','Created / edited')}: {new Intl.DateTimeFormat(en?'en-US':'ko-KR',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}).format(new Date(item.updatedAt))}</small></div><button className="icon-button" onClick={()=>editMemo(item)} aria-label={tx('메모 편집','Edit memo')} title={tx('메모 편집','Edit memo')}><Pencil size={16}/></button></article>)}</div>}
+                    <section className="memo-list-card"><div className="memo-list-heading"><h2>{tx('메모','Notes')} <span>{memos.length}</span></h2>{selectedMemoId ? <button type="button" className="memo-back-button" onClick={() => setSelectedMemoId(null)}><ChevronLeft size={15}/>{tx('목록으로','Back to list')}</button> : <span>{tx('일정 순','By scheduled date')}</span>}</div>
+            {selectedMemoId ? (() => { const item = memos.find(memo => memo.id === selectedMemoId); return item ? <article className="memo-detail"><time>{new Intl.DateTimeFormat(localeTags[locale],{year:'numeric',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(item.scheduledAt))}</time><h3>{item.title}</h3><div className="memo-detail-content">{item.content}</div><div className="memo-detail-actions"><button type="button" className="outline-button" onClick={() => editMemo(item)}><Pencil size={14}/>{tx('편집','Edit')}</button><button type="button" className="memo-delete-button" onClick={() => void deleteMemo(item.id)} aria-label={tx('메모 삭제','Delete memo')} title={tx('메모 삭제','Delete memo')}><Trash2 size={16}/></button></div></article> : <p className="memo-empty">{tx('저장된 메모가 없습니다.','No saved memos.')}</p> })() : memos.length===0 ? <p className="memo-empty">{tx('저장된 메모가 없습니다.','No saved memos.')}</p> : <div className="memo-list">{[...memos].sort((a,b)=>b.scheduledAt.localeCompare(a.scheduledAt)).map(item=><button type="button" className="memo-list-row" key={item.id} onClick={() => setSelectedMemoId(item.id)}><time>{new Intl.DateTimeFormat(localeTags[locale],{month:'short',day:'numeric'}).format(new Date(item.scheduledAt))}</time><strong>{item.title}</strong><ChevronRight size={15}/></button>)}</div>}
           </section>
         </div>
        </main> : <main className="workspace">
@@ -919,14 +1051,14 @@ export default function CalendarPage() {
             <div className="calendar-legend">{categories.filter(item => item.name !== '기타').map(item => <span key={item.name}><i className="dot" style={{ backgroundColor: item.color }} />{tx(item.name, item.name === '개인' ? 'Personal' : item.name === '커리어' ? 'Career' : item.name)}</span>)}</div></div><div className="calendar-actions"><div className="calendar-tools"><span className="tool-icon-wrap"><button className="tool-icon-button" onClick={() => setUtilityModal('date')} aria-label={tx('날짜 계산','Date calculator')} aria-describedby="date-calculator-tooltip"><Calculator size={17}/></button><span id="date-calculator-tooltip" className="tool-tooltip">{tx('날짜 계산','Date calculator')}</span></span><span className="tool-icon-wrap"><button className="tool-icon-button" onClick={() => setUtilityModal('print')} aria-label={tx('캘린더 인쇄','Print calendar')} aria-describedby="print-calendar-tooltip"><Printer size={17}/></button><span id="print-calendar-tooltip" className="tool-tooltip">{tx('캘린더 인쇄','Print calendar')}</span></span><span className="tool-icon-wrap"><button className="today-button" onClick={() => setActiveDate(new Date(today.getFullYear(), today.getMonth(), today.getDate()))} aria-label={tx('오늘로 이동','Go to today')} aria-describedby="go-to-today-tooltip"><CalendarDays size={16}/></button><span id="go-to-today-tooltip" className="tool-tooltip">{tx('오늘로 이동','Go to today')}</span></span></div><div className="period-nav"><button className="icon-button" onClick={() => shiftPeriod(-1)} aria-label={tx('이전', 'Previous')}><ChevronLeft size={18} /></button><button className="icon-button" onClick={() => shiftPeriod(1)} aria-label={tx('다음', 'Next')}><ChevronRight size={18} /></button></div><div className="view-switch">{(['year','month','week','day'] as const).map(mode => <button key={mode} className={view === mode ? 'selected' : ''} onClick={() => setView(mode)}>{mode === 'year' ? tx('연간','Year') : mode === 'month' ? tx('월간','Month') : mode === 'week' ? tx('주간','Week') : tx('일간','Day')}</button>)}</div><button className="primary-button calendar-add" onClick={() => openCreate(activeDate)} aria-label={tx('새 일정','New event')} title={tx('새 일정','New event')}><Plus size={16}/></button></div>
           </div>
           
-          <div className="calendar-body">{view === 'year' ? <YearOverview year={activeDate.getFullYear()} events={events} locale={locale} weekStartsOn={weekStartIndex} onSelectMonth={month => { setActiveDate(new Date(activeDate.getFullYear(), month, 1)); setView('month') }} /> : view === 'list' ? <div className="calendar-event-list">{sortedEvents.filter(item => { const date = dateFrom(item.start.slice(0, 10)); return date.getFullYear() === activeDate.getFullYear() && date.getMonth() === activeDate.getMonth() }).map(item => <button type="button" className="calendar-event-list-row" key={item.id} onClick={() => { setActiveDate(dateFrom(item.start.slice(0, 10))); setView('day') }}><time>{fmtDay(dateFrom(item.start.slice(0, 10)), { month: 'short', day: 'numeric', weekday: 'short' })} · {fmtHour(item.start)}</time><i style={{ backgroundColor: categories.find(category => category.name === item.category)?.color ?? '#2F6DCC' }}/><strong>{item.title}</strong><span>{item.category}</span></button>)}</div> : <div className={`calendar-grid ${view} ${view === 'month' ? `month-${visibleDates.length / 7}` : ''}`}>
+          <div className="calendar-body">{view === 'year' ? <YearOverview year={activeDate.getFullYear()} events={events} locale={locale} weekStartsOn={weekStartIndex} onSelectMonth={month => { setActiveDate(new Date(activeDate.getFullYear(), month, 1)); setView('month') }} /> : view === 'list' ? <div className="calendar-event-list">{sortedEvents.filter(item => { const date = dateFrom(item.start.slice(0, 10)); return date.getFullYear() === activeDate.getFullYear() && date.getMonth() === activeDate.getMonth() }).map(item => <button type="button" className="calendar-event-list-row" key={item.id} onClick={() => { setActiveDate(dateFrom(item.start.slice(0, 10))); setView('day') }}><time>{fmtDay(dateFrom(item.start.slice(0, 10)), { month: 'short', day: 'numeric', weekday: 'short' })} · {fmtHour(item.start)}</time><i style={{ backgroundColor: categories.find(category => category.name === item.category)?.color ?? '#2F6DCC' }}/><strong>{localizeSeedTitle(item)}</strong><span>{tx(item.category, item.category)}</span></button>)}</div> : <div className={`calendar-grid ${view} ${view === 'month' ? `month-${visibleDates.length / 7}` : ''}`}>
             {view !== 'day' && calendarWeekdayLabels.map((label, i) => { const weekdayIndex = (weekViewStart + i) % 7; return <div key={`${label}-${i}`} className={`weekday ${weekdayIndex === 0 ? 'sunday' : weekdayIndex === 6 ? 'saturday' : ''}`}>{label}</div> })}
             {visibleDates.map(date => {
               const key = localDate(date); const dayEvents = sortedEvents.filter(item => item.start.slice(0, 10) === key); const holiday = holidayMap[key]
               return <button key={key} className={`date-cell ${view === 'month' && date.getMonth() !== activeDate.getMonth() ? 'muted-day' : ''} ${key === todayKey ? 'is-today' : ''} ${key === localDate(activeDate) ? 'is-selected' : ''} ${date.getDay() === 0 ? 'sunday-cell' : ''} ${date.getDay() === 6 ? 'saturday-cell' : ''} ${holiday ? 'holiday-cell' : ''}`} onClick={() => view === 'month' ? (setActiveDate(date), setView('day')) : openCreate(date)}>
                 <span className="date-number">{view === 'month' ? date.getDate() : fmtDay(date, { month: 'short', day: 'numeric' })}</span>
-                {holiday && <span className="holiday-label">{holiday}</span>}
-                 <span className="cell-events">{dayEvents.map(event => <span key={event.id} className="event-chip" style={{ '--event-color': categories.find(item => item.name === event.category)?.color ?? '#2F6DCC' } as CSSProperties} onClick={e => { e.stopPropagation(); if (view === 'day') openEdit(event); else { setActiveDate(dateFrom(event.start.slice(0, 10))); setView('day') } }}><time>{fmtHour(event.start)}</time><b>{event.title}</b></span>)}</span>
+                {holiday && <span className="holiday-label">{tx(holiday, holiday)}</span>}
+                 <span className="cell-events">{dayEvents.map(event => <span key={event.id} className="event-chip" style={{ '--event-color': categories.find(item => item.name === event.category)?.color ?? '#2F6DCC' } as CSSProperties} onClick={e => { e.stopPropagation(); if (view === 'day') openEdit(event); else { setActiveDate(dateFrom(event.start.slice(0, 10))); setView('day') } }}><time>{fmtHour(event.start)}</time><b>{localizeSeedTitle(event)}</b></span>)}</span>
                 {view === 'month' && <span className="cell-add">+</span>}
               </button>
             })}
@@ -934,10 +1066,20 @@ export default function CalendarPage() {
         </section>
 
       </main>}
-       {formOpen && <div className="modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setFormOpen(false) }}><section className="event-modal" role="dialog" aria-modal="true" aria-labelledby="event-form-title"><div className="modal-heading"><div><p className="eyebrow">{editing ? tx('일정 편집','EDIT EVENT') : tx('새 일정','NEW EVENT')}</p><h2 id="event-form-title">{editing ? tx('일정 수정','Edit event') : tx('일정 등록','Create an event')}</h2></div><button className="icon-button" onClick={() => setFormOpen(false)} aria-label={tx('닫기','Close')}><X size={19}/></button></div><form onSubmit={saveEvent} className="event-form"><label className="form-full">{tx('일정 이름','Event title')}<input required autoFocus value={title} onChange={e=>setTitle(e.target.value)} placeholder={tx('예: 포트폴리오 검토','e.g. Review portfolio')}/></label><label>{tx('시작','Starts')}<input type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/></label><label>{tx('종료','Ends')}<input type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></label><label>{tx('분류','Category')}<select value={category} onChange={e=>setCategory(e.target.value)}>{categories.map(item=><option key={item.name} value={item.name}>{tx(item.name, item.name === '개인' ? 'Personal' : item.name === '커리어' ? 'Career' : item.name)}</option>)}</select></label><label>{tx('장소','Location')}<input value={location} onChange={e=>setLocation(e.target.value)} placeholder={tx('장소 또는 온라인','Place or online')}/></label><fieldset className="event-career-fields"><legend>{tx('채용 정보 (선택)','Recruitment details (optional)')}</legend><label>{tx('산업','Industry')}<input value={eventIndustry} onChange={e=>setEventIndustry(e.target.value)} /></label><label>{tx('회사','Company')}<input value={eventCompany} onChange={e=>setEventCompany(e.target.value)} /></label><label>{tx('공고','Job posting')}<input value={eventPosting} onChange={e=>setEventPosting(e.target.value)} /></label><label>{tx('직무','Role')}<input value={eventRole} onChange={e=>setEventRole(e.target.value)} /></label><label>{tx('전형 단계','Stage')}<select value={eventStage} onChange={e=>setEventStage(e.target.value)}><option value="">{tx('선택 안 함','Not set')}</option>{['지원','서류 마감','인적성','면접','최종 발표'].map(stage=><option key={stage} value={stage}>{tx(stage, stage === '지원' ? 'Applied' : stage === '서류 마감' ? 'Application deadline' : stage === '인적성' ? 'Aptitude test' : stage === '면접' ? 'Interview' : 'Final result')}</option>)}</select></label><label>{tx('결과','Outcome')}<select value={eventOutcome} onChange={e=>setEventOutcome(e.target.value as EventItem['outcome'])}><option value="pending">{tx('진행 중','In progress')}</option><option value="passed">{tx('합격','Passed')}</option><option value="rejected">{tx('불합격','Rejected')}</option><option value="accepted">{tx('최종 합격','Accepted')}</option></select></label></fieldset><label className="form-full">{tx('메모','Notes')}<textarea rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder={tx('준비할 내용이나 기억할 일을 적어주세요.','Add notes or reminders.')}/></label><div className="modal-footer">{editing && <button type="button" className="delete-button" onClick={()=>deleteEvent(editing.id)}>{tx('일정 삭제','Delete event')}</button>}<span/><button type="button" className="outline-button" onClick={() => setFormOpen(false)}>{tx('취소','Cancel')}</button><button className="primary-button" type="submit">{tx('저장하기','Save event')}</button></div></form></section></div>}
+{formOpen && <div className="modal-backdrop" role="presentation" onMouseDown={e => { if (e.target === e.currentTarget) setFormOpen(false) }}><section className="event-modal" role="dialog" aria-modal="true" aria-labelledby="event-form-title"><div className="modal-heading"><div><p className="eyebrow">{editing ? tx('일정 편집','EDIT EVENT') : tx('새 일정','NEW EVENT')}</p><h2 id="event-form-title">{editing ? tx('일정 수정','Edit event') : tx('일정 등록','Create an event')}</h2></div><button className="icon-button" onClick={() => setFormOpen(false)} aria-label={tx('닫기','Close')}><X size={19}/></button></div><form onSubmit={saveEvent} className="event-form"><label className="form-full">{tx('일정 이름','Event title')}<input required autoFocus value={title} onChange={e=>setTitle(e.target.value)} placeholder={tx('예: 포트폴리오 검토','e.g. Review portfolio')}/></label><label>{tx('시작','Starts')}<input type="datetime-local" required value={start} onChange={e=>setStart(e.target.value)}/></label><label>{tx('종료','Ends')}<input type="datetime-local" required value={end} onChange={e=>setEnd(e.target.value)}/></label><label>{tx('분류','Category')}<select value={category} onChange={e=>setCategory(e.target.value)}>{categories.map(item=><option key={item.name} value={item.name}>{tx(item.name, item.name === '개인' ? 'Personal' : item.name === '커리어' ? 'Career' : item.name)}</option>)}</select></label><label>{tx('장소','Location')}<input value={location} onChange={e=>setLocation(e.target.value)} placeholder={tx('장소 또는 온라인','Place or online')}/></label><fieldset className="event-career-fields"><legend>{tx('채용 정보 (선택)','Recruitment details (optional)')}</legend><label>{tx('산업','Industry')}<input value={eventIndustry} onChange={e=>setEventIndustry(e.target.value)} /></label><label>{tx('회사','Company')}<input value={eventCompany} onChange={e=>setEventCompany(e.target.value)} /></label><label>{tx('공고','Job posting')}<input value={eventPosting} onChange={e=>setEventPosting(e.target.value)} /></label><label>{tx('직무','Role')}<input value={eventRole} onChange={e=>setEventRole(e.target.value)} /></label><label>{tx('전형 단계','Stage')}<select value={eventStage} onChange={e=>setEventStage(e.target.value)}><option value="">{tx('선택 안 함','Not set')}</option>{['지원','서류 전형','서류 마감','인적성','1차 면접','2차 면접','면접','최종 발표','입사 준비'].map(stage=><option key={stage} value={stage}>{tx(stage, stageEnglishLabel(stage))}</option>)}</select></label><label>{tx('결과','Outcome')}<select value={eventOutcome} onChange={e=>setEventOutcome(e.target.value as EventItem['outcome'])}><option value="pending">{tx('진행 중','In progress')}</option><option value="passed">{tx('합격','Passed')}</option><option value="rejected">{tx('불합격','Rejected')}</option><option value="accepted">{tx('최종 합격','Accepted')}</option></select></label></fieldset><label className="form-full">{tx('메모','Notes')}<textarea rows={3} value={notes} onChange={e=>setNotes(e.target.value)} placeholder={tx('준비할 내용이나 기억할 일을 적어주세요.','Add notes or reminders.')}/></label>{eventConflicts.length>0 && <div className="event-conflict-warning" role="status"><strong>{tx('\uC77C\uC815 \uCDA9\uB3CC \uAC00\uB2A5\uC131','Schedule conflict')}</strong>{eventConflicts.slice(0,3).map(({item,travelGap})=><span key={item.id}>{item.title} · {travelGap ? tx('\uC774\uB3D9 \uC2DC\uAC04 30\uBD84 \uBBF8\uB9CC','Less than 30 minutes for travel') : tx('\uC2DC\uAC04\uB300 \uACB9\uCE68','Overlapping time')}</span>)}</div>}<div className="modal-footer">{editing && <button type="button" className="delete-button" onClick={()=>deleteEvent(editing.id)}>{tx('일정 삭제','Delete event')}</button>}<span/><button type="button" className="outline-button" onClick={() => setFormOpen(false)}>{tx('취소','Cancel')}</button><button className="primary-button" type="submit">{tx('저장하기','Save event')}</button></div></form></section></div>}
        {loginOpen && <div className="modal-backdrop login-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) { setLoginOpen(false); setLegalPage(null) } }}><section className="login-dialog" role="dialog" aria-modal="true" aria-labelledby="login-title">{legalPage ? <div className="legal-copy"><div className="legal-title-row"><button className="legal-back" onClick={() => setLegalPage(null)}>{tx('로그인으로 돌아가기','Back to sign in')}</button><button className="icon-button login-close" onClick={() => { setLoginOpen(false); setLegalPage(null) }} aria-label={tx('닫기','Close')}><X size={18}/></button></div><h2>{legalPage === 'terms' ? tx('이용약관','Terms of service') : tx('개인정보처리방침','Privacy policy')}</h2>{legalPage === 'terms' ? <><p>{tx('Career Control은 개인 일정과 취업 준비 일정을 등록하고 관리하는 서비스입니다.','Career Control helps you manage personal and career schedules.')}</p><p>{tx('사용자는 본인 계정으로 일정과 메모를 등록, 수정, 삭제할 수 있습니다.','You can create, edit, and delete your own events and notes.')}</p><p>{tx('Google Docs 및 Google Sheets 연동은 사용자가 동의하고 문서를 등록한 경우에 제공됩니다.','Google Docs and Sheets features are available after you grant access and register a document.')}</p></> : <><p>{tx('아이디와 비밀번호 정보는 브라우저에 저장되며 비밀번호는 PBKDF2 방식으로 해시 처리됩니다.','Local account IDs are stored in this browser; passwords are protected with PBKDF2 hashing.')}</p><p>{tx('일정, 분류, 환경 설정은 브라우저 저장소에 보관됩니다. Google 연동을 사용하면 승인된 계정으로 문서에 접근합니다.','Events, categories, and preferences are stored in this browser. Google features access documents through your authorized account.')}</p><p>{tx('GPT 기능을 이용하면 사용자가 작성한 메시지가 OpenAI로 전송되어 응답을 생성합니다.','When you use GPT, your messages are sent to OpenAI to generate responses.')}</p></>}</div> : <><div className="login-content"><div className="login-title-row"><h1 id="login-title">{authMode === 'login' ? tx('로그인','Sign in') : tx('회원가입','Create account')}</h1><button className="icon-button login-close" onClick={() => { setLoginOpen(false); setLegalPage(null); setAuthMessage('') }} aria-label={tx('닫기','Close')}><X size={18}/></button></div><form className="credential-form" onSubmit={submitLocalAuth}><label>{tx('아이디','ID')}<span className="credential-input-help"><input autoComplete="username" value={authId} onChange={event => setAuthId(event.target.value.replace(/[^A-Za-z]/g, ''))} pattern="[A-Za-z]+" required/><button type="button" className="credential-help-button" onClick={() => setOpenAuthHelp(openAuthHelp === 'id' ? null : 'id')} aria-expanded={openAuthHelp === 'id'} data-open={openAuthHelp === 'id'} data-tooltip={tx('아이디는 영문자만 입력할 수 있어요.','Use English letters only for the ID.')} aria-label={tx('아이디 안내','ID requirements')}>?</button></span></label><label>{tx('비밀번호','Password')}<span className="credential-input-help"><input autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} type={showAuthPassword ? 'text' : 'password'} value={authPassword} onChange={event => setAuthPassword(event.target.value)} minLength={6} required/><button type="button" className="credential-visibility-button" onClick={() => setShowAuthPassword(value => !value)} aria-label={showAuthPassword ? 'Hide password' : 'Show password'}>{showAuthPassword ? <EyeOff size={15}/> : <Eye size={15}/>}</button><button type="button" className="credential-help-button" onClick={() => setOpenAuthHelp(openAuthHelp === 'password' ? null : 'password')} aria-expanded={openAuthHelp === 'password'} data-open={openAuthHelp === 'password'} data-tooltip={tx('영문·숫자·기호를 포함해 6자 이상 입력하세요.','Use at least 6 characters with a letter, number, and symbol.')} aria-label={tx('비밀번호 안내','Password requirements')}>?</button></span></label>{authMode === 'signup' && <label>{tx('비밀번호 확인','Confirm password')}<input type={showAuthPassword ? 'text' : 'password'} value={authPasswordConfirm} onChange={event => setAuthPasswordConfirm(event.target.value)} required/></label>}{authMessage && <p className="auth-message" role="alert">{authMessage}</p>}<button className="primary-button credential-submit" type="submit">{authMode === 'login' ? tx('로그인','Sign in') : tx('회원가입','Create account')}</button></form><div className="login-provider-actions"><button className="google-login-button" onClick={() => void signInWithProvider('google')} disabled={authBusy}><span className="google-g">G</span>{authBusy ? tx('로그인 중…','Signing in…') : tx('Google로 시작하기','Continue with Google')}</button></div><button className="auth-mode-toggle" onClick={() => { setAuthMode(authMode === 'login' ? 'signup' : 'login'); setAuthMessage('') }}>{authMode === 'login' ? tx('계정이 없으신가요? 회원가입','No account? Sign up') : tx('이미 계정이 있으신가요? 로그인','Already registered? Sign in')}</button></div><div className="login-legal"><button onClick={() => setLegalPage('terms')}>{tx('이용약관','Terms of service')}</button><button onClick={() => setLegalPage('privacy')}>{tx('개인정보처리방침','Privacy policy')}</button></div><p className="login-copyright">Copyright © Career Control</p></>}</section></div>}
-        {utilityModal === 'date' && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setUtilityModal(null) }}><section className="utility-modal date-calculator" role="dialog" aria-modal="true" aria-labelledby="date-calculator-title"><div className="utility-heading"><h2 id="date-calculator-title">{tx('날짜 계산','Date calculator')}</h2><button className="icon-button" onClick={() => setUtilityModal(null)} aria-label={tx('닫기','Close')}><X size={18}/></button></div><p className="utility-description">{tx('기준일을 선택하고 날짜 간격을 계산하세요.','Choose a base date and calculate date intervals.')}</p><label className="calc-base-row"><strong>{tx('기준일','Base date')}</strong><input type="date" value={calcBaseDate} onChange={event => setCalcBaseDate(event.target.value)}/><span>{tx(`오늘 기준 ${Math.abs(calcDistanceToday)}일 ${calcDistanceToday >= 0 ? '전' : '후'}`,`${Math.abs(calcDistanceToday)} days ${calcDistanceToday >= 0 ? 'ago' : 'from now'}`)}</span></label><div className="calc-question"><span>{tx('기준일로부터 며칠 뒤인가요?','How many days after the base date?')}</span><input type="number" step="1" value={calcDays} onChange={event => setCalcDays(event.target.value)} placeholder="0"/><strong>{calcResultDate ? localDate(calcResultDate) : '-'}</strong></div><div className="calc-question"><span>{tx('기준일부터 오늘까지','From the base date to today')}</span><strong>{Math.abs(calcDistanceToday)} {tx('일','days')}</strong></div><div className="calc-result"><b>{tx('계산일','Calculation date')}</b><span>{calcResultDate ? localDate(calcResultDate) : calcBaseDate}</span></div><div className="utility-footer"><button className="outline-button" onClick={() => setUtilityModal(null)}>{tx('닫기','Close')}</button></div></section></div>}
-       {utilityModal === 'print' && <div className="modal-backdrop print-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setUtilityModal(null) }}><section className={`utility-modal print-dialog ${printOrientation}`} role="dialog" aria-modal="true" aria-labelledby="print-title"><style>{`@page { size: ${printOrientation}; margin: 12mm; }`}</style><div className="utility-heading"><h2 id="print-title">{tx('캘린더 인쇄하기','Print calendar')}</h2><button className="icon-button no-print" onClick={() => setUtilityModal(null)} aria-label={tx('닫기','Close')}><X size={18}/></button></div><div className="print-preview"><div className="print-preview-sheet"><div className="preview-title"><strong>{printLayout === 'month' ? fmtMonth.format(printMonthAnchor) : `${printStart} - ${printEnd}`}</strong><small>Career Control</small></div>{printLayout === 'month' ? <div className="preview-month-grid">{(en ? ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] : ['일','월','화','수','목','금','토']).map((day, i) => <b className={i === 0 ? 'sunday' : i === 6 ? 'saturday' : ''} key={day}>{day}</b>)}{printMonthCells.map(date => { const key = localDate(date); const eventsOnDate = printContent === 'holidays' ? [] : sortedEvents.filter(item => item.start.slice(0,10) === key && key >= printStart && key <= printEnd); return <div key={key} className={`${date.getMonth() === printMonthAnchor.getMonth() ? '' : 'preview-muted'} ${date.getDay() === 0 || holidayMap[key] ? 'sunday' : date.getDay() === 6 ? 'saturday' : ''}`}><strong>{date.getDate()}</strong>{printContent !== 'events' && holidayMap[key] && <small>{holidayMap[key]}</small>}{eventsOnDate.slice(0,2).map(item => <small key={item.id}>{item.title}</small>)}</div>})}</div> : <div className="preview-list">{printContent !== 'holidays' && sortedEvents.filter(item => item.start.slice(0,10) >= printStart && item.start.slice(0,10) <= printEnd).map(item => <div key={item.id}><time>{item.start.slice(0,16).replace('T',' ')}</time><strong>{item.title}</strong><span>{item.category}</span></div>)}{printContent !== 'events' && Object.entries(holidayMap).filter(([key]) => key >= printStart && key <= printEnd).map(([key,name]) => <div key={key}><time>{key}</time><strong>{name}</strong><span>{tx('공휴일','Holiday')}</span></div>)}</div>}</div></div><div className="print-options"><fieldset><legend>{tx('인쇄 항목','Items')}</legend>{(['all','events','holidays'] as const).map(item => <label key={item}><input type="radio" name="print-content" checked={printContent === item} onChange={() => setPrintContent(item)}/>{item === 'all' ? tx('전체','All') : item === 'events' ? tx('일정만','Events only') : tx('공휴일만','Holidays only')}</label>)}</fieldset><fieldset><legend>{tx('레이아웃','Layout')}</legend>{(['day','week','month','list'] as const).map(mode => <label key={mode}><input type="radio" name="print-layout" checked={printLayout === mode} onChange={() => setPrintLayout(mode)}/>{mode === 'day' ? tx('일간','Day') : mode === 'week' ? tx('주간','Week') : mode === 'month' ? tx('월간','Month') : tx('목록','List')}</label>)}</fieldset><fieldset><legend>{tx('날짜 범위','Date range')}</legend><input type="date" value={printStart} onChange={event => setPrintStart(event.target.value)}/><span>-</span><input type="date" value={printEnd} onChange={event => setPrintEnd(event.target.value)}/></fieldset><fieldset><legend>{tx('용지 방향','Orientation')}</legend><label><input type="radio" name="print-orientation" checked={printOrientation === 'landscape'} onChange={() => setPrintOrientation('landscape')}/>{tx('가로','Landscape')}</label><label><input type="radio" name="print-orientation" checked={printOrientation === 'portrait'} onChange={() => setPrintOrientation('portrait')}/>{tx('세로','Portrait')}</label></fieldset></div><div className="utility-footer no-print"><button className="outline-button" onClick={() => setUtilityModal(null)}>{tx('닫기','Close')}</button><button className="primary-button" onClick={() => window.print()}>{tx('인쇄하기','Print')}</button></div></section></div>}
+        {utilityModal === 'date' && <div className="modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setUtilityModal(null) }}><section className="utility-modal date-calculator" role="dialog" aria-modal="true" aria-labelledby="date-calculator-title"><div className="utility-heading"><h2 id="date-calculator-title">{tx('날짜 계산','Date calculator')}</h2><button className="icon-button" onClick={() => setUtilityModal(null)} aria-label={tx('닫기','Close')}><X size={18}/></button></div><p className="utility-description">{tx('기준일을 선택하고 날짜 간격을 계산하세요.','Choose a base date and calculate date intervals.')}</p><label className="calc-base-row"><strong>{tx('기준일','Base date')}</strong><input type="date" value={calcBaseDate} onChange={event => setCalcBaseDate(event.target.value)}/><span>{locale === 'ko' ? `\uC624\uB298 \uAE30\uC900 ${Math.abs(calcDistanceToday)}\uC77C ${calcDistanceToday >= 0 ? '\uC804' : '\uD6C4'}` : new Intl.RelativeTimeFormat(localeTags[locale], { numeric: 'auto' }).format(-calcDistanceToday, 'day')}</span></label><div className="calc-question"><span>{tx('기준일로부터 며칠 뒤인가요?','How many days after the base date?')}</span><input type="number" step="1" value={calcDays} onChange={event => setCalcDays(event.target.value)} placeholder="0"/><strong>{calcResultDate ? localDate(calcResultDate) : '-'}</strong></div><div className="calc-question"><span>{tx('기준일부터 오늘까지','From the base date to today')}</span><strong>{Math.abs(calcDistanceToday)} {tx('일','days')}</strong></div><div className="calc-result"><b>{tx('계산일','Calculation date')}</b><span>{calcResultDate ? localDate(calcResultDate) : calcBaseDate}</span></div><div className="utility-footer"><button className="outline-button" onClick={() => setUtilityModal(null)}>{tx('닫기','Close')}</button></div></section></div>}
+       {utilityModal === 'print' && <div className="modal-backdrop print-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) setUtilityModal(null) }}><section className={`utility-modal print-dialog ${printOrientation}`} role="dialog" aria-modal="true" aria-labelledby="print-title"><style>{`@page { size: ${printOrientation}; margin: 12mm; }`}</style><div className="utility-heading"><h2 id="print-title">{tx('캘린더 인쇄하기','Print calendar')}</h2><button className="icon-button no-print" onClick={() => setUtilityModal(null)} aria-label={tx('닫기','Close')}><X size={18}/></button></div><div className="print-preview"><div className="print-preview-sheet"><div className="preview-title"><strong>{printLayout === 'month' ? fmtMonth.format(printMonthAnchor) : `${printStart} - ${printEnd}`}</strong><small>Career Control</small></div>{printLayout === 'month' ? <div className="preview-month-grid">{weekdayNamesFor(locale).map((day, i) => <b className={i === 0 ? 'sunday' : i === 6 ? 'saturday' : ''} key={day}>{day}</b>)}{printMonthCells.map(date => { const key = localDate(date); const eventsOnDate = printContent === 'holidays' ? [] : sortedEvents.filter(item => item.start.slice(0,10) === key && key >= printStart && key <= printEnd); return <div key={key} className={`${date.getMonth() === printMonthAnchor.getMonth() ? '' : 'preview-muted'} ${date.getDay() === 0 || holidayMap[key] ? 'sunday' : date.getDay() === 6 ? 'saturday' : ''}`}><strong>{date.getDate()}</strong>{printContent !== 'events' && holidayMap[key] && <small>{tx(holidayMap[key], holidayMap[key])}</small>}{eventsOnDate.slice(0,2).map(item => <small key={item.id}>{localizeSeedTitle(item)}</small>)}</div>})}</div> : <div className="preview-list">{printContent !== 'holidays' && sortedEvents.filter(item => item.start.slice(0,10) >= printStart && item.start.slice(0,10) <= printEnd).map(item => <div key={item.id}><time>{item.start.slice(0,16).replace('T',' ')}</time><strong>{localizeSeedTitle(item)}</strong><span>{tx(item.category, item.category)}</span></div>)}{printContent !== 'events' && Object.entries(holidayMap).filter(([key]) => key >= printStart && key <= printEnd).map(([key,name]) => <div key={key}><time>{key}</time><strong>{name}</strong><span>{tx('공휴일','Holiday')}</span></div>)}</div>}</div></div><div className="print-options"><fieldset><legend>{tx('인쇄 항목','Items')}</legend>{(['all','events','holidays'] as const).map(item => <label key={item}><input type="radio" name="print-content" checked={printContent === item} onChange={() => setPrintContent(item)}/>{item === 'all' ? tx('전체','All') : item === 'events' ? tx('일정만','Events only') : tx('공휴일만','Holidays only')}</label>)}</fieldset><fieldset><legend>{tx('레이아웃','Layout')}</legend>{(['day','week','month','list'] as const).map(mode => <label key={mode}><input type="radio" name="print-layout" checked={printLayout === mode} onChange={() => setPrintLayout(mode)}/>{mode === 'day' ? tx('일간','Day') : mode === 'week' ? tx('주간','Week') : mode === 'month' ? tx('월간','Month') : tx('목록','List')}</label>)}</fieldset><fieldset><legend>{tx('날짜 범위','Date range')}</legend><input type="date" value={printStart} onChange={event => setPrintStart(event.target.value)}/><span>-</span><input type="date" value={printEnd} onChange={event => setPrintEnd(event.target.value)}/></fieldset><fieldset><legend>{tx('용지 방향','Orientation')}</legend><label><input type="radio" name="print-orientation" checked={printOrientation === 'landscape'} onChange={() => setPrintOrientation('landscape')}/>{tx('가로','Landscape')}</label><label><input type="radio" name="print-orientation" checked={printOrientation === 'portrait'} onChange={() => setPrintOrientation('portrait')}/>{tx('세로','Portrait')}</label></fieldset></div><div className="utility-footer no-print"><button className="outline-button" onClick={() => setUtilityModal(null)}>{tx('닫기','Close')}</button><button className="primary-button" onClick={() => window.print()}>{tx('인쇄하기','Print')}</button></div></section></div>}
+      <footer className="site-footer">
+        <div className="site-footer-inner">
+          <div className="site-footer-brand"><strong>Career Control</strong><span>© 2026 Career Control</span></div>
+          <nav className="site-footer-links" aria-label={tx('서비스 안내','Service information')}>
+            <button type="button" onClick={() => { setLegalPage('terms'); setLoginOpen(true) }}>{tx('이용약관','Terms')}</button>
+            <button type="button" onClick={() => { setLegalPage('privacy'); setLoginOpen(true) }}>{tx('개인정보처리방침','Privacy')}</button>
+            <button type="button" onClick={() => { setLegalPage(null); setLoginOpen(true) }}>{tx('문의하기','Contact')}</button>
+          </nav>
+        </div>
+      </footer>
       {notice && <div role="status" className="toast">{notice}</div>}
     </div>
   )
