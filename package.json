@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "evaluate:local-chat": "node scripts/evaluate-local-chat.mjs",
+    "demo:chat-db": "node scripts/create-demo-chat-db.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -26,3 +27,4 @@
     "vite": "^8.4.0"
   }
 }
+
