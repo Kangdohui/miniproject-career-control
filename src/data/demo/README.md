@@ -1,6 +1,6 @@
 # Demo data
 
-This folder contains the sample user activity shown when the app has no saved calendar or memo data.
+This folder contains fictional sample activity shown when the app has no saved calendar or memo data. Every record shipped in this folder is demo data.
 
 ## Included
 
@@ -12,8 +12,8 @@ This folder contains the sample user activity shown when the app has no saved ca
 
 ## Storage behavior
 
-The app copies these records into browser local storage only when the corresponding data is absent. If the earlier sample events are the only saved events, they are replaced by this set. If real events are also saved, only the old demo records are removed. Existing saved memos are preserved unless they consist only of the earlier demo notes, which are then replaced by the current demo notes. A version marker prevents cleared user data from being reseeded on later visits.
+The app copies these records into browser local storage only when the corresponding data is absent. If the earlier sample events are the only saved events, they are replaced by this set. If locally entered events are also saved, only the old demo records are removed. Those entries are local runtime data and are not part of the sample dataset in this repository. Locally entered memos are preserved unless they consist only of the earlier demo notes, which are then replaced by the current demo notes. A version marker prevents cleared user data from being reseeded on later visits.
 
-Google Docs, Google Sheets, ChatGPT, accounts, and preferences are not pre-connected or populated with fake credentials or external URLs. Those features depend on real user choices or provider configuration. The existing temporary sign-in examples remain separate from this sample data.
+Google Docs, Google Sheets, ChatGPT, accounts, and preferences are not pre-connected or populated with fake credentials or external URLs. Those features require someone to configure a provider or connect an account locally. The existing temporary sign-in examples remain separate from this sample data.
 
 All entries are fictional and intended for local product demonstration.
