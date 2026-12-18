@@ -1,0 +1,17 @@
+services:
+  career-control:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    ports:
+      - "127.0.0.1:5180:5180"
+    volumes:
+      - .:/app
+      - career-control-node-modules:/app/node_modules
+      - ./.local-data:/app/.local-data
+    environment:
+      CAREER_CONTROL_HOST: 0.0.0.0
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+
+volumes:
+  career-control-node-modules:

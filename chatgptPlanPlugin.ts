@@ -90,6 +90,10 @@ function requestLocalOrigin(request: IncomingMessage, port: number) {
   } catch { return null }
 }
 
+function supportsReasoning(modelId: string) {
+  return /^(o[134](?:-|$)|gpt-(?:5|6)(?:[.-]|$))/i.test(modelId)
+}
+
 export function chatgptPlanPlugin(): Plugin {
   return {
     name: 'career-control-chatgpt-plan',
@@ -174,23 +178,36 @@ export function chatgptPlanPlugin(): Plugin {
             const result = await fetch(`${resource}/models`, { headers: { Authorization: `Bearer ${active.accessToken}` } })
             const data = await result.json() as { models?: Array<{ slug?: string; display_name?: string; visibility?: string }>; error?: { message?: string } }
             if (!result.ok) throw new Error(data.error?.message ?? '사용 가능한 모델을 불러오지 못했습니다.')
-            sendJson(response, 200, { models: (data.models ?? []).filter(model => model.visibility === 'list' && model.slug).map(model => ({ id: model.slug, name: model.display_name ?? model.slug })) })
+            sendJson(response, 200, { models: (data.models ?? []).filter(model => model.visibility === 'list' && model.slug).map(model => ({ id: model.slug, name: model.display_name ?? model.slug, supportsThinking: supportsReasoning(model.slug!) })) })
             return
           }
           if (url.pathname === '/api/chatgpt/respond') {
             const body = await readJson(request)
             if (typeof body.model !== 'string' || !Array.isArray(body.messages)) { sendJson(response, 400, { error: '모델과 대화 내용을 확인해 주세요.' }); return }
             const active = await refreshSession()
+            let model = body.model
+            let reasoning: { effort: 'high' } | undefined
+            if (body.think === true) {
+              if (supportsReasoning(model)) reasoning = { effort: 'high' }
+              else {
+                const modelsResponse = await fetch(`${resource}/models`, { headers: { Authorization: `Bearer ${active.accessToken}` } })
+                const modelData = await modelsResponse.json() as { models?: Array<{ slug?: string; visibility?: string }> }
+                model = modelData.models?.find(candidate => candidate.visibility === 'list' && candidate.slug && supportsReasoning(candidate.slug))?.slug ?? ''
+                if (!model) { sendJson(response, 409, { error: '연결된 ChatGPT 계정에서 Think 모드를 지원하는 모델을 사용할 수 없습니다.' }); return }
+                reasoning = { effort: 'high' }
+              }
+            }
             const upstream = await fetch(`${resource}/responses`, {
               method: 'POST',
               headers: { Authorization: `Bearer ${active.accessToken}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ model: body.model, input: body.messages, store: false, stream: true }),
+              body: JSON.stringify({ model, input: body.messages, ...(reasoning ? { reasoning } : {}), store: false, stream: true }),
             })
             if (!upstream.ok || !upstream.body) {
               const detail = await upstream.text()
               sendJson(response, upstream.status || 502, { error: detail.slice(0, 1000) || 'ChatGPT 응답을 받지 못했습니다.' })
               return
             }
+            response.setHeader('X-Career-Control-Think-Mode', reasoning ? `reasoning:${reasoning.effort}` : 'standard')
             response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
             const reader = upstream.body.getReader()
             try {
