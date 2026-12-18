@@ -5,13 +5,26 @@ Career Control은 취업 준비생이 지원 마감, 전형 진행, 면접 준�
 > **현재 상태**  
 > 로컬 개발용 프로젝트입니다. 저장소에 포함된 일정, 지원 기록, 메모, 통계, 채팅 기록은 모두 가상 데모 또는 테스트 데이터입니다. 실제 사용자의 이름, 계정 정보, 대화, 사용량 기록은 포함하지 않았습니다. 앱을 직접 실행한 뒤 입력한 내용은 사용하는 기기의 브라우저 저장소나 로컬 DB에 별도로 생길 수 있습니다.
 
-## 채팅 화면 캡처
+## 화면 캡처
 
-| Career Control 채팅 화면, 1917×907 | Career Control 채팅 화면, 1413×701 |
+아래 화면은 지정 폴더의 로컬 앱을 캡처 전용 브라우저에서 열어 확인했습니다. 캘린더와 지원 현황, 메모, 통계에는 저장소의 가상 데모 데이터가 표시됩니다. 실제 Google 계정이나 ChatGPT 계정은 사용하지 않았습니다.
+
+| 일정 캘린더 · 1440×1000 | 지원 현황 · 1440×1000 |
 | --- | --- |
-| ![Career Control 채팅 화면 1917×907](screenshots/career-control-chat-1917x907.png) | ![Career Control 화면 1413×701](screenshots/career-control-chat-1413x701.png) |
+| ![월간 일정 캘린더](screenshots/calendar-desktop.png) | ![전형 단계별 지원 현황 보드](screenshots/applications-desktop.png) |
 
-현재 저장소의 화면 캡처는 채팅 화면 두 장뿐입니다. 둘 다 빈 대화 화면을 서로 다른 데스크톱 크기로 보여 줍니다. 일정, 지원 현황, 메모, 통계 화면 캡처는 아직 포함되지 않았습니다.
+| 메모 목록 · 1440×1000 | 목표와 진행 페이스 · 1440×1000 |
+| --- | --- |
+| ![메모 목록과 작성 화면](screenshots/notes-desktop.png) | ![목표와 진행 페이스 통계](screenshots/activity-goals-desktop.png) |
+
+| 회사별 활동 통계 · 1440×1000 | ChatGPT 빈 대화 · 1917×907 |
+| --- | --- |
+| ![회사별 지원 통계](screenshots/activity-company-desktop.png) | ![Career Control 채팅 화면 1917×907](screenshots/career-control-chat-1917x907.png) |
+
+| ChatGPT 빈 대화 · 1413×701 |
+| --- |
+| ![Career Control 채팅 화면 1413×701](screenshots/career-control-chat-1413x701.png) |
+
 
 ## 주요 화면을 한눈에 보기
 
@@ -355,3 +368,8 @@ npm run evaluate:local-chat
 ## 라이선스와 데이터 사용
 
 저장소에 별도 라이선스가 없습니다. 코드나 데모 데이터를 재사용하기 전에 저장소 소유자에게 사용 조건을 확인하세요. 데모 기업명, 공고명은 실제 채용 정보로 간주하지 마세요.
+
+
+
+
+
