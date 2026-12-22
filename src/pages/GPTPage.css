@@ -107,8 +107,13 @@
 .gpt-intro::after { position:absolute; z-index:0; inset:0; background:linear-gradient(110deg,#f4f8ff88,#f4f8ff55 52%,#10233e33); content:""; pointer-events:none; }
 .gpt-background-video { position:absolute; z-index:-1; inset:0; width:100%; height:100%; object-fit:cover; opacity:.72; filter:blur(2px) saturate(.75); transform:scale(1.025); pointer-events:none; transition:opacity 1.1s ease; }
 .gpt-background-video.is-finished { opacity:0; }
-.gpt-intro .gpt-experience-launch { position:relative; z-index:1; min-height:0; padding:0 18px; color:#10233e; background:transparent; border:0; border-radius:0; box-shadow:none; font-size:clamp(76px,13vw,150px); line-height:1; letter-spacing:-.065em; text-shadow:0 0 9px #2f6dcc66,0 0 21px #2f6dcc33; animation:gpt-intro-glow 3.6s ease-in-out infinite alternate; }
-.gpt-intro .gpt-experience-launch:hover { color:#2f6dcc; background:transparent; text-shadow:0 0 12px #2f6dcc88,0 0 28px #2f6dcc55; }
+.gpt-intro-actions { position:relative; z-index:1; display:flex; flex-direction:column; align-items:center; gap:10px; width:min(100% - 24px,520px); }
+.gpt-intro .gpt-connect-launch { min-height:0; padding:0 18px; color:#10233e; background:transparent; border:0; border-radius:0; box-shadow:none; font:inherit; font-size:clamp(76px,13vw,150px); line-height:1; letter-spacing:-.065em; text-shadow:0 0 9px #2f6dcc66,0 0 21px #2f6dcc33; animation:gpt-intro-glow 3.6s ease-in-out infinite alternate; cursor:pointer; }
+.gpt-intro .gpt-connect-launch:hover { color:#2f6dcc; text-shadow:0 0 12px #2f6dcc88,0 0 28px #2f6dcc55; }
+.gpt-intro .gpt-connect-launch:disabled { opacity:.65; cursor:wait; }
+.gpt-intro .gpt-experience-launch { min-height:40px; padding:0 22px; color:#fff; background:#2f6dcc; border:0; border-radius:999px; box-shadow:0 5px 14px #2f6dcc33; font:inherit; font-size:14px; font-weight:650; cursor:pointer; }
+.gpt-intro .gpt-experience-launch:hover { background:#245ab0; }
+.gpt-intro .gpt-error { width:100%; margin:4px auto 0; }
 @keyframes gpt-intro-glow { from { text-shadow:0 0 7px #2f6dcc44,0 0 17px #2f6dcc22; } to { text-shadow:0 0 12px #2f6dcc77,0 0 27px #2f6dcc44; } }
 @media(max-width:700px) {
   .gpt-main-toolbar { height:42px; padding:0 8px; }

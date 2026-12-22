@@ -537,7 +537,11 @@ export default function GPTPage({ locale, events }: { locale: Locale; events: Sc
       <video className={`gpt-background-video ${introVideoFinished ? 'is-finished' : ''}`} aria-hidden="true" autoPlay muted playsInline preload="auto" onEnded={() => setIntroVideoFinished(true)} onError={() => setIntroVideoFinished(true)}>
         <source src="/gpt-page-background.mp4" type="video/mp4" />
       </video>
-      {introVideoFinished && <button type="button" className="gpt-experience-launch" onClick={() => setExperienceStarted(true)}>ChatGPT</button>}
+      {introVideoFinished && <div className="gpt-intro-actions">
+        <button type="button" className="gpt-connect-launch" onClick={() => void connectChatGPT()} disabled={connecting} aria-label={tx('ChatGPT 계정 연결','Connect ChatGPT account')}>ChatGPT</button>
+        <button type="button" className="gpt-experience-launch" onClick={() => setExperienceStarted(true)}>{tx('\uCCB4\uD5D8\uD558\uAE30','Try it')}</button>
+        {error && <div className="gpt-error" role="status"><span>{error}</span><button type="button" onClick={() => setError('')} aria-label={tx('\uB2EB\uAE30','Dismiss')}><X size={15}/></button></div>}
+      </div>}
     </section> : <>
     {mobileSidebarOpen && <button type="button" className="gpt-mobile-backdrop" aria-label={tx('사이드바 닫기','Close sidebar')} onClick={() => setMobileSidebarOpen(false)}/>}
     <div className="gpt-local-workspace">
