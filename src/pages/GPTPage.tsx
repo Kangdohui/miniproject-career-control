@@ -44,6 +44,8 @@ export default function GPTPage({ locale, events }: { locale: Locale; events: Sc
   const [chatGPTModels, setChatGPTModels] = useState<ChatGPTModel[]>([])
   const [selectedModel, setSelectedModel] = useState('')
   const [connecting, setConnecting] = useState(false)
+  const [introVideoFinished, setIntroVideoFinished] = useState(false)
+  const [experienceStarted, setExperienceStarted] = useState(false)
   const [listening, setListening] = useState(false)
   const [thinkMode, setThinkMode] = useState(false)
   const [voiceActive, setVoiceActive] = useState(false)
@@ -531,6 +533,12 @@ export default function GPTPage({ locale, events }: { locale: Locale; events: Sc
   }
 
   return <main className="gpt-page">
+    {!experienceStarted ? <section className="gpt-intro" aria-label={tx('GPT 체험 소개','GPT introduction')}>
+      <video className={`gpt-background-video ${introVideoFinished ? 'is-finished' : ''}`} aria-hidden="true" autoPlay muted playsInline preload="auto" onEnded={() => setIntroVideoFinished(true)} onError={() => setIntroVideoFinished(true)}>
+        <source src="/gpt-page-background.mp4" type="video/mp4" />
+      </video>
+      {introVideoFinished && <button type="button" className="gpt-experience-launch" onClick={() => setExperienceStarted(true)}>ChatGPT</button>}
+    </section> : <>
     {mobileSidebarOpen && <button type="button" className="gpt-mobile-backdrop" aria-label={tx('사이드바 닫기','Close sidebar')} onClick={() => setMobileSidebarOpen(false)}/>}
     <div className="gpt-local-workspace">
       <aside className={`gpt-sidebar ${sidebarCollapsed ? 'collapsed' : ''} ${mobileSidebarOpen ? 'is-open' : ''}`}>
@@ -564,5 +572,6 @@ export default function GPTPage({ locale, events }: { locale: Locale; events: Sc
         </div>
       </section>
     </div>
+    </>}
   </main>
 }
